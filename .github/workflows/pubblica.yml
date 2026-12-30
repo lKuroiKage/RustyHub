@@ -33,13 +33,15 @@ jobs:
           persist-credentials: false
       - shell: powershell
         run: .\pacchetto.ps1
-      # il tag deve dire la stessa versione dei file
+      # il tag deve dire la stessa versione dei file e delle novità
       - shell: bash
-        run: test -f "target/RustyHub-${GITHUB_REF_NAME#v}-x86_64-pc-windows-msvc.zip"
+        run: |
+          test -f "target/RustyHub-${GITHUB_REF_NAME#v}-x86_64-pc-windows-msvc.zip"
+          grep -qF "${GITHUB_REF_NAME#v}" NOVITA.md
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: target/RustyHub-*.zip
       - shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" target/RustyHub-*.zip target/RustyHub-*.zip.sha256 --verify-tag --title "RustyHub ${GITHUB_REF_NAME#v}" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" target/RustyHub-*.zip target/RustyHub-*.zip.sha256 --verify-tag --title "RustyHub ${GITHUB_REF_NAME#v}" --notes-file NOVITA.md --generate-notes

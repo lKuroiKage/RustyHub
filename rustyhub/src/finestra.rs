@@ -9,6 +9,11 @@ use std::{collections::{BTreeMap, BTreeSet, HashMap, VecDeque}, io::{BufRead, Wr
 
 const ERRORE: Color32 = Color32::from_rgb(0xff, 0x8a, 0x78);
 const VERDE: Color32 = Color32::from_rgb(0x7f, 0xd6, 0x8c);
+/// Altezza dei riquadri, e quanto lontano da loro lo sfondo torna acceso.
+const ALTO: f32 = 246.;
+/// Quanto spazio serve almeno a una colonna: così "Internet Download Manager" ci sta intero.
+const STRETTO: f32 = 214.;
+const SFUMA: f32 = 110.;
 const RUSTYARD: &str = "https://rustyard.store/";
 const ESEMPIO: &str = include_str!("../risorse/esempio.toml");
 const HUB: &[u8] = include_bytes!("../risorse/hub.svg");
@@ -76,7 +81,9 @@ struct Finestra {
     pagina: Pagina, app: bool, filtro: String, scelte: Option<BTreeSet<String>>, bozze: HashMap<(String, String), String>,
     misure: Misure, storia: HashMap<String, VecDeque<f32>>, ultima: Instant,
     icone: HashMap<String, [TextureHandle; 3]>, simboli: HashMap<&'static str, TextureHandle>, siti: HashMap<String, Option<TextureHandle>>, nuove: HashMap<String, (String, String)>, chieste: HashMap<String, [String; 4]>, // accesa, scolorita e arrugginita
-    foto: Option<ColorImage>, sfondo: Option<TextureHandle>, sfondo_per: Option<([String; 5], bool, Option<[u32; 3]>)>, cielo: Cielo, tempo: f32,
+    foto: Option<ColorImage>, sfondo: Option<TextureHandle>, sfondo_per: Option<([String; 5], bool, Option<[u32; 3]>)>, ridotta: Option<ColorImage>, calma: retino::Calma,
+    /// Dove stanno i riquadri: quelli dell'ultimo disegno e quelli di adesso.
+    occupate: Vec<Rect>, occupo: Vec<Rect>, cielo: Cielo, tempo: f32,
     tx: mpsc::Sender<Arrivo>, rx: mpsc::Receiver<Arrivo>, sporco: bool, chiudo: bool, forza: Option<(String, Instant)>, titolo: Option<Color32>, hwnd: isize, col: Colori,
 }
 
@@ -155,7 +162,7 @@ impl Finestra {
             link: String::new(), proposta: None, lavoro: None, esito: None, conferma: None, strumenti: None, creo: false, premi: None, tema: None, resti: None, niente_rimasti: None, vetrina: Default::default(), chiedo_icona: vetrina::icone(dati.clone(), tx.clone(), ctx.clone()), stile: Stile::Cubik, viste: BTreeMap::new(), mancano: BTreeSet::new(),
             col: Colori::da(&config.generali.palette), config, stati: BTreeMap::new(), avvio: false, collegata: false, moduli: vec![], dati,
             pagina: Pagina::Casa, app: false, filtro: String::new(), scelte: None, bozze: HashMap::new(), misure, storia: HashMap::new(), ultima: Instant::now(),
-            icone: HashMap::new(), simboli, siti: HashMap::new(), nuove: HashMap::new(), chieste: HashMap::new(), foto: None, sfondo: None, sfondo_per: None, cielo: Cielo::nuovo(cc.gl.as_ref()), tempo: 40., tx, rx, sporco: false, chiudo: false, forza: None, titolo: None, hwnd,
+            icone: HashMap::new(), simboli, siti: HashMap::new(), nuove: HashMap::new(), chieste: HashMap::new(), foto: None, sfondo: None, sfondo_per: None, ridotta: None, calma: Default::default(), occupate: vec![], occupo: vec![], cielo: Cielo::nuovo(cc.gl.as_ref()), tempo: 40., tx, rx, sporco: false, chiudo: false, forza: None, titolo: None, hwnd,
         };
         if std::env::var_os("RUSTYHUB_PROVA").is_some() && let Some(f) = std::env::var_os("RUSTYHUB_TEMA") { io.leggi_tema(&ctx, f.into()) } // nelle prove non si può trascinare
         io.tutte_le_icone(&ctx);
@@ -732,24 +739,45 @@ impl Finestra {
         let lato = (retino::LATO * ppp).round().max(1.);
         let area = [z.width() * ppp, z.height() * ppp].map(|v| v.round().max(1.));
         let per = (g.palette.clone(), g.ricolora, g.sfondo_pixel.then_some([area[0] as u32, area[1] as u32, lato as u32]));
-        if self.sfondo_per.as_ref() != Some(&per) && let Some(f) = &self.foto {
+        // a passi di un quadretto: mentre si scorre cambia di rado
+        let passo = |v: f32| (v * ppp / lato).round() * lato;
+        let calma = retino::Calma { zone: self.occupate.iter().map(|r| [r.left() - z.left(), r.top() - z.top(), r.right() - z.left(), r.bottom() - z.top()].map(passo)).collect(), sfuma: SFUMA * ppp };
+        let nuovo = self.foto.is_some() && self.sfondo_per.as_ref() != Some(&per);
+        if nuovo && let Some(f) = &self.foto {
             let colora = |i: &ColorImage| if g.da_ricolorare() { ricolora(i, c) } else { i.clone() };
-            self.sfondo = Some(if g.sfondo_pixel { ctx.load_texture("sfondo", retino::quadretti(f, area, lato, colora, g.con_palette().then_some(&retino::tinte(colori))), TextureOptions::NEAREST) }
-                else { ctx.load_texture("sfondo", colora(f), TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear))) });
+            if g.sfondo_pixel { self.ridotta = Some(retino::riduci(f, area, lato, colora)) }
+            else { self.ridotta = None; self.sfondo = Some(ctx.load_texture("sfondo", colora(f), TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear)))) }
             self.sfondo_per = Some(per);
         }
+        if (nuovo || self.calma != calma) && let Some(r) = &self.ridotta {
+            let i = retino::scacchi(r, lato, g.con_palette().then_some(&retino::tinte(colori)), &calma);
+            match &mut self.sfondo { Some(s) if !nuovo => s.set(i, TextureOptions::NEAREST), s => *s = Some(ctx.load_texture("sfondo", i, TextureOptions::NEAREST)) }
+        }
+        self.calma = calma;
         if g.cielo { self.tempo += ctx.input(|i| i.stable_dt).min(0.1) * cielo::VELOCITA; }
-        self.cielo.disegna(ui.painter(), z.with_max_y(z.center().y), self.tempo, colori, g.sfondo_pixel.then(|| (lato, retino::tinte(colori))));
+        self.cielo.disegna(ui.painter(), z.with_max_y(z.center().y), self.tempo, colori, g.sfondo_pixel.then(|| (lato, retino::tinte(colori))), self.calma.clone());
         if let Some(s) = &self.sfondo {
             let t = s.resolution_vec2();
             let k = (z.width() / t.x).max(z.height() / t.y);
             let dove = if g.sfondo_pixel { Rect::from_min_size(z.min, t * lato / ppp) } else { Rect::from_center_size(z.center(), t * k) };
             ui.painter().image(s.id(), dove, Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), Color32::WHITE);
         }
+        // senza quadretti basta un'ombra morbida
+        if !g.sfondo_pixel { for r in &self.occupate { ui.painter().add(epaint::RectShape::filled(r.expand(SFUMA / 2.), 16., c.fondo.gamma_multiply(0.7)).with_blur_width(SFUMA)); } }
         let visibile = ctx.input(|i| { let v = i.viewport(); v.minimized != Some(true) && v.occluded != Some(true) });
         if g.cielo && visibile { ctx.request_repaint_after(Duration::from_millis(if g.sfondo_pixel { 60 } else { 33 })) }
     }
 
+    /// Segna dove c'è una fila di riquadri, per abbassare lo sfondo lì attorno.
+    fn occupa(&mut self, z: Rect, vista: Rect) {
+        let z = z.intersect(vista);
+        if !z.is_positive() { return }
+        let tante = self.occupo.len() >= retino::ZONE;
+        match self.occupo.last_mut() {
+            Some(u) if tante || (u.left() == z.left() && (u.right() - z.right()).abs() < 1. && z.top() - u.bottom() < 20.) => *u = u.union(z),
+            _ => self.occupo.push(z),
+        }
+    }
     /// Icona dentro `z`. Quando si spegne prima si scolorisce tutta insieme, poi arriva la ruggine a macchie; quando si accende, il contrario. Un'app rimasta in background non è chiusa.
     fn icona(&self, p: &Painter, id: &str, z: Rect, accesa: bool) {
         let Some([a, scolorita, b]) = self.icone.get(id).or_else(|| self.icone.get("vuota")) else { return };
@@ -962,17 +990,17 @@ impl Finestra {
         }
         if self.config.generali.elenco { return self.elenco(ui, &l) }
         let w = ui.available_width();
-        let col = ((w + 12.) / 208.).floor().max(1.);
+        let col = ((w + 12.) / STRETTO).floor().max(1.);
         let lato = (w - 12. * (col - 1.)) / col;
         ui.spacing_mut().item_spacing = vec2(12., 12.);
         for (i, g) in l.chunk_by(|a, b| self.si_apre(&a.id) == self.si_apre(&b.id)).map(<[Definizione]>::to_vec).collect::<Vec<_>>().iter().enumerate() {
             if i > 0 { let (z, _) = ui.allocate_exact_size(vec2(w, 2.), Sense::hover()); ui.painter().rect_filled(z, 1., self.col.grigio); }
-            for r in g.chunks(col as usize) { ui.horizontal(|ui| for d in r { self.tessera(ui, d, lato) }); }
+            for r in g.chunks(col as usize) { let z = ui.horizontal(|ui| for d in r { self.tessera(ui, d, lato) }).response.rect; self.occupa(z, ui.clip_rect()) }
         }
     }
     fn tessera(&mut self, ui: &mut Ui, d: &Definizione, lato: f32) {
         let c = self.col;
-        let (z, r) = ui.allocate_exact_size(vec2(lato, 230.), Sense::click());
+        let (z, r) = ui.allocate_exact_size(vec2(lato, ALTO), Sense::click());
         let nome = self.tm(d, &d.nome).to_string();
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &nome));
         let r = r.on_hover_cursor(CursorIcon::PointingHand);
@@ -983,22 +1011,26 @@ impl Finestra {
         let p = ui.painter().with_clip_rect(z.intersect(ui.clip_rect()));
         p.rect(z, 16., c.tessera, Stroke::new(1., if male { ERRORE } else if r.has_focus() { c.chiaro } else if r.hovered() { c.grigio } else { c.linea }), StrokeKind::Inside);
         let k = 1. + 0.06 * ui.ctx().animate_bool(r.id.with("su"), r.hovered());
-        self.icona(&p, &d.id, Rect::from_center_size(pos2(z.center().x, z.top() + 128.), vec2(114., 114.) * k), accesa);
+        // le mod stanno tutte allo stesso livello, da spente con i trattini; un'app chiusa invece non mostra consumi e ha l'icona al centro
+        let vuota = self.tra_le_app(&d.id) && s.fase == Fase::Spenta && self.misura(&d.id).is_none();
+        self.icona(&p, &d.id, Rect::from_center_size(pos2(z.center().x, z.top() + if vuota { 132. } else { 106. }), vec2(114., 114.) * k), accesa);
         let v = if self.si_apre(&d.id) { self.pulsanti(ui, &d.id, false) } else { vec![] };
         let l: f32 = v.iter().map(|x| x.2 + 6.).sum();
-        let g = p.layout_job(una_riga(&nome, grasso(14.), c.t, lato - if v.is_empty() { 82. } else { l + 28. }));
-        p.galley(z.min + vec2(14., 12.), g, c.t);
-        let g = p.layout_job(una_riga(self.serve(d), mono(13.), c.t, if v.is_empty() { lato - 82. } else { lato - 28. }));
-        p.galley(z.min + vec2(14., if v.is_empty() { 31. } else { 40. }), g, c.t);
-        p.text(z.min + vec2(14., if v.is_empty() { 48. } else { 57. }), Align2::LEFT_TOP, fase, mono(13.), if male { ERRORE } else { c.tenue });
-        let n = self.numeri(&d.id);
-        let g: Vec<_> = [self.t("Memoria"), "CPU", "GPU"].into_iter().zip(n).map(|(e, n)| (p.layout_no_wrap(e.into(), mono(12.), c.tenue), p.layout_no_wrap(n, punti(18.), c.t))).collect();
-        let lar: Vec<f32> = g.iter().map(|(a, b)| a.size().x.max(b.size().x)).collect();
-        let vuoto = (lato - 28. - lar.iter().sum::<f32>()) / 2.;
-        let mut x = z.left() + 14.;
-        for ((a, b), w) in g.into_iter().zip(lar) { p.galley(pos2(x, z.bottom() - 46.), a, c.tenue); p.galley(pos2(x, z.bottom() - 30.), b, c.t); x += w + vuoto; }
-        if let Some(g) = self.premi(ui, pos2(z.right() - 6. - l, z.top() + 10.), &d.id, &nome, &v) { self.fai(&d.id, g) }
-        else if v.is_empty() && self.interruttore(ui, Rect::from_min_size(pos2(z.right() - 54., z.top() + 12.), vec2(42., 24.)), accesa, &nome) { self.accendi(&d.id, !accesa) }
+        p.galley(z.min + vec2(14., 12.), p.layout_job(una_riga(&nome, grasso(14.), c.t, lato - 28.)), c.t);
+        let g = if vuota { let mut j = una_riga(self.serve(d), mono(13.), c.t, lato - 28.); (j.wrap.max_rows, j.wrap.break_anywhere) = (2, false); p.layout_job(j) } else { stretta(&p, self.serve(d), c.t, lato - 25.) };
+        p.galley(z.min + vec2(14., 31.), g, c.t);
+        let t = if male { ERRORE } else { c.tenue };
+        p.galley(pos2(z.left() + 14., z.bottom() - 33.), p.layout_job(una_riga(fase, mono(13.), t, lato - 28. - if v.is_empty() { 48. } else { l })), t);
+        if !vuota {
+            let n = self.numeri(&d.id);
+            let g: Vec<_> = [self.t("Memoria"), "CPU", "GPU"].into_iter().zip(n).map(|(e, n)| (p.layout_no_wrap(e.into(), mono(12.), c.tenue), p.layout_no_wrap(n, punti(18.), c.t))).collect();
+            let lar: Vec<f32> = g.iter().map(|(a, b)| a.size().x.max(b.size().x)).collect();
+            let vuoto = (lato - 28. - lar.iter().sum::<f32>()) / 2.;
+            let mut x = z.left() + 14.;
+            for ((a, b), w) in g.into_iter().zip(lar) { p.galley(pos2(x, z.top() + 162.), a, c.tenue); p.galley(pos2(x, z.top() + 178.), b, c.t); x += w + vuoto; }
+        }
+        if let Some(g) = self.premi(ui, pos2(z.right() - 6. - l, z.bottom() - 38.), &d.id, &nome, &v) { self.fai(&d.id, g) }
+        else if v.is_empty() && self.interruttore(ui, Rect::from_min_size(pos2(z.right() - 54., z.bottom() - 36.), vec2(42., 24.)), accesa, &nome) { self.accendi(&d.id, !accesa) }
         else if r.clicked() { self.vai(Pagina::Voce(d.id.clone())) }
     }
     fn elenco(&mut self, ui: &mut Ui, l: &[Definizione]) {
@@ -1534,6 +1566,7 @@ impl eframe::App for Finestra {
         }
         self.stile(&ctx);
         self.sfondo(ui);
+        self.occupo.clear();
         // un tema si può trascinare su qualsiasi pagina
         if let Some(f) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())).filter(|f| tema_png(f)) { self.leggi_tema(&ctx, f) }
         Frame::new().inner_margin(Margin { left: 20, right: 12, top: 14, bottom: 0 }).show(ui, |ui| {
@@ -1548,6 +1581,7 @@ impl eframe::App for Finestra {
             });
             if casa { ui.add_space(4.); self.totale(ui) }
         });
+        if self.occupo != self.occupate { self.occupate = self.occupo.clone(); ctx.request_repaint() }
         if self.tema.is_some() { self.domanda_tema(&ctx) } else if matches!(self.resti, Some((_, false))) { self.domanda_resti(&ctx) } else { self.domanda_negozio(&ctx) }
         self.prossima(&ctx);
         // Mentre si trascina un colore non si salva a ogni passo
@@ -1562,6 +1596,8 @@ fn nostri() -> impl Iterator<Item = u32> { std::env::args().nth(2).and_then(|p| 
 fn tema_png(f: &std::path::Path) -> bool { f.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) }
 fn is_app(id: &str) -> bool { id.starts_with("app:") }
 fn mega(n: u64) -> String { format!("{:.0} MB", n as f64 / 1048576.) }
+/// Una riga da 13; se non ci sta, da 12, e solo dopo si accorcia.
+fn stretta(p: &Painter, t: &str, c: Color32, l: f32) -> std::sync::Arc<Galley> { let g = p.layout_no_wrap(t.into(), mono(13.), c); if g.size().x <= l { g } else { p.layout_job(una_riga(t, mono(12.), c, l)) } }
 fn una_riga(t: &str, f: FontId, c: Color32, l: f32) -> text::LayoutJob { let mut j = text::LayoutJob::simple_singleline(t.into(), f, c); j.wrap = text::TextWrapping::truncate_at_width(l.max(20.)); j }
 /// Tasto destro con una voce sola. Vero se si è scelta.
 fn menu_uno(r: &Response, voce: &str) -> bool { let mut si = false; r.context_menu(|ui| if ui.button(voce).clicked() { si = true; ui.close() }); si }

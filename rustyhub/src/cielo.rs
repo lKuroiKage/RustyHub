@@ -1,6 +1,6 @@
 //! Cielo in movimento dietro le creste dello sfondo. È Design/cielo.js, disegnato dalla scheda video.
 use eframe::{egui::*, egui_glow, glow::{self, HasContext}};
-use crate::retino::Tinte;
+use crate::retino::{Calma, RESTA, SOGLIA, Tinte, ZONE};
 use std::sync::{Arc, Mutex};
 
 // Scelti dall'utente in Design/Sfondo.html
@@ -10,7 +10,7 @@ pub const VELOCITA: f32 = 0.8;
 const VS: &str = "#version 330
 void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0,1);}";
 const FS: &str = "#version 330
-out vec4 o;uniform vec4 V;uniform float t,luce,lato;uniform vec3 scuro,principale,chiaro,fondo,grigio,tinte[11];
+out vec4 o;uniform vec4 V;uniform float t,luce,lato;uniform vec3 scuro,principale,chiaro,fondo,grigio,tinte[11];uniform vec4 zona[4];uniform int zone;uniform float sfuma,resta,soglia;
 float hs(ivec2 p){uint n=uint(p.x)*374761393u+uint(p.y)*668265263u;n=(n^(n>>13u))*1274126177u;return float((n^(n>>16u))&0xffffffu)/16777215.;}
 float ru(vec2 p){ivec2 i=ivec2(floor(p));vec2 f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return mix(mix(hs(i),hs(i+ivec2(1,0)),f.x),mix(hs(i+ivec2(0,1)),hs(i+ivec2(1,1)),f.x),f.y);}
 float fb(vec2 p){return .55*ru(p)+.28*ru(p*2.1+7.)+.17*ru(p*4.3+19.);}
@@ -25,7 +25,11 @@ void main(){vec2 q=gl_FragCoord.xy-V.xy;ivec2 k=ivec2(0);if(lato>0.){k=ivec2(q.x
  vec3 c=scuro*scuro*nube*.9+principale*principale*(nube*nube*.35+alone*.16*nube+linea*.30*nube)+chiaro*chiaro*linea*.35*nube*nube;
  c=sqrt(max(fondo*fondo+c*luce*basso,0.));
  if(lato<=0.){o=vec4(c+(hs(ivec2(gl_FragCoord.xy))-.5)/255.,1);return;}
- vec3 pesi=vec3(.35,.5,.15);c*=255.;float l=dot(c,pesi),m=1e9;if(l>38.)c+=(float((k.x+k.y)&1)-.5)*min(34.,8.+l*.3)*vec3(1.,.8,.6);
+ vec3 pesi=vec3(.35,.5,.15);c*=255.;float l=dot(c,pesi),m=1e9;
+ // vicino ai riquadri si abbassa, come in retino.rs
+ if(l>soglia&&zone>0){vec2 a=vec2(q.x,V.w-q.y);float f=1.;for(int i=0;i<zone;i++){vec2 d=max(max(zona[i].xy-a,a-zona[i].zw),0.);f=min(f,mix(resta,1.,smoothstep(0.,1.,length(d)/sfuma)));}
+  f=(soglia+(l-soglia)*f)/l;c*=f;l*=f;}
+ if(l>38.)c+=(float((k.x+k.y)&1)-.5)*min(34.,8.+l*.3)*vec3(1.,.8,.6);
  vec3 x=c;for(int i=0;i<11;i++){vec3 e=tinte[i]-c;float z=dot(e*e,pesi);if(z<m){m=z;x=tinte[i];}}x/=255.;
  float v=hs(k);if(l<46.&&v>.988)x=mix(x,v>.995?mix(chiaro,vec3(1),.6):mix(grigio,chiaro,.3),.55+.45*sin(t*(1.+hs(k.yx)*2.)+v*9e4));
  o=vec4(x,1);}";
@@ -71,7 +75,7 @@ pub struct Cielo(Arc<Mutex<Pezzi>>);
 
 impl Cielo {
     pub fn nuovo(gl: Option<&Arc<glow::Context>>) -> Cielo { Cielo(Arc::new(Mutex::new(gl.and_then(|gl| unsafe { prepara(gl) })))) }
-    pub fn disegna(&self, p: &Painter, z: Rect, tempo: f32, [scuro, principale, chiaro, grigio, fondo]: [Color32; 5], pixel: Option<(f32, Tinte)>) {
+    pub fn disegna(&self, p: &Painter, z: Rect, tempo: f32, [scuro, principale, chiaro, grigio, fondo]: [Color32; 5], pixel: Option<(f32, Tinte)>, calma: Calma) {
         let pezzi = self.0.clone();
         p.add(PaintCallback { rect: z, callback: Arc::new(egui_glow::CallbackFn::new(move |i, pittore| unsafe {
             let Some((prog, vao)) = *pezzi.lock().unwrap() else { return };
@@ -85,6 +89,9 @@ impl Cielo {
             gl.uniform_1_f32(u("luce").as_ref(), LUCE);
             gl.uniform_1_f32(u("lato").as_ref(), pixel.map_or(0., |p| p.0));
             if let Some((_, t)) = &pixel { gl.uniform_3_f32_slice(u("tinte").as_ref(), t.as_flattened()) }
+            gl.uniform_1_i32(u("zone").as_ref(), calma.zone.len().min(ZONE) as i32);
+            if !calma.zone.is_empty() { gl.uniform_4_f32_slice(u("zona").as_ref(), calma.zone[..calma.zone.len().min(ZONE)].as_flattened()) }
+            for (n, v) in [("sfuma", calma.sfuma), ("resta", RESTA), ("soglia", SOGLIA)] { gl.uniform_1_f32(u(n).as_ref(), v) }
             for (n, c) in [("scuro", scuro), ("principale", principale), ("chiaro", chiaro), ("grigio", grigio), ("fondo", fondo)] { gl.uniform_3_f32(u(n).as_ref(), c.r() as f32 / 255., c.g() as f32 / 255., c.b() as f32 / 255.); }
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.enable(glow::BLEND);

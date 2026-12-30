@@ -111,37 +111,37 @@ impl Finestra {
     }
     fn riquadro(&mut self, ui: &mut Ui, v: &Voce, lato: f32) {
         let c = self.col;
-        let (z, r) = ui.allocate_exact_size(vec2(lato, 230.), Sense::click());
+        let (z, r) = ui.allocate_exact_size(vec2(lato, ALTO), Sense::click());
         if !ui.is_rect_visible(z) { return }
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &v.nome));
         let r = r.on_hover_cursor(CursorIcon::PointingHand);
         let p = ui.painter().with_clip_rect(z.intersect(ui.clip_rect()));
         p.rect(z, 16., c.tessera, Stroke::new(1., if r.has_focus() { c.chiaro } else if r.hovered() { c.grigio } else { c.linea }), StrokeKind::Inside);
         let k = 1. + 0.06 * ui.ctx().animate_bool(r.id.with("su"), r.hovered());
-        self.mostra_icona(&p, v, Rect::from_center_size(pos2(z.center().x, z.top() + 122.), vec2(114., 114.) * k));
-        let (id, b) = self.comandi(ui, v);
-        let l: f32 = b.iter().map(|x| x.2 + 6.).sum();
-        p.galley(z.min + vec2(14., 12.), p.layout_job(una_riga(&v.nome, grasso(14.), c.t, lato - l - 28.)), c.t);
-        if let Some(s) = v.sostituisce.first() { p.galley(z.min + vec2(14., 40.), p.layout_job(una_riga(s, mono(13.), c.tenue, lato - 28.)), c.tenue); }
-        if !self.avanzamento(ui, v, Rect::from_min_max(pos2(z.left() + 14., z.bottom() - 44.), pos2(z.right() - 14., z.bottom() - 15.))) {
+        self.mostra_icona(&p, v, Rect::from_center_size(pos2(z.center().x, z.top() + 104.), vec2(114., 114.) * k));
+        let (id, mut b) = self.comandi(ui, v);
+        // il primo pulsante si allarga fino a riempire il fondo
+        if let Some((primo, altri)) = b.split_first_mut() { primo.2 = lato - 24. - altri.iter().map(|x| x.2 + 6.).sum::<f32>() }
+        p.galley(z.min + vec2(14., 12.), p.layout_job(una_riga(&v.nome, grasso(14.), c.t, lato - 28.)), c.t);
+        if let Some(s) = v.sostituisce.first() { p.galley(z.min + vec2(14., 31.), stretta(&p, s, c.tenue, lato - 25.), c.tenue); }
+        self.avanzamento(ui, v, Rect::from_min_max(pos2(z.left() + 14., z.bottom() - 40.), pos2(z.right() - 14., z.bottom() - 13.)));
             for (e, n, destra) in [(self.t("Stelle"), self.migliaia(v.stelle), false), (self.t("Peso"), self.peso(v.peso), true)] {
                 let (a, b) = (p.layout_no_wrap(e.into(), mono(12.), c.tenue), p.layout_no_wrap(n, punti(18.), c.t));
                 let x = if destra { z.right() - 14. - a.size().x.max(b.size().x) } else { z.left() + 14. };
-                p.galley(pos2(x, z.bottom() - 46.), a, c.tenue);
-                p.galley(pos2(x, z.bottom() - 30.), b, c.t);
+                p.galley(pos2(x, z.top() + 160.), a, c.tenue);
+                p.galley(pos2(x, z.top() + 176.), b, c.t);
             }
-        }
-        if let Some(g) = self.premi(ui, pos2(z.right() - 4. - l, z.top() + 10.), &id, &v.nome, &b) { self.tocca(ui.ctx(), v, g) }
+        if let Some(g) = self.premi(ui, pos2(z.left() + 12., z.bottom() - 38.), &id, &v.nome, &b) { self.tocca(ui.ctx(), v, g) }
         else if r.clicked() { self.vai(Pagina::Scheda(v.id.clone())) }
     }
     /// Righe di riquadri: si disegnano solo quelle in vista.
     fn righe(&mut self, ui: &mut Ui, l: &[&Voce], massimo: usize) {
         let w = ui.available_width();
-        let col = ((w + 12.) / 208.).floor().max(1.) as usize;
+        let col = ((w + 12.) / STRETTO).floor().max(1.) as usize;
         let lato = (w - 12. * (col as f32 - 1.)) / col as f32;
         ui.spacing_mut().item_spacing = vec2(12., 12.);
         for r in l.chunks(col).take(massimo) {
-            if ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(w, 230.))) { ui.horizontal(|ui| for v in r { self.riquadro(ui, v, lato) }); } else { ui.allocate_space(vec2(w, 230.)); }
+            if ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(w, ALTO))) { let z = ui.horizontal(|ui| for v in r { self.riquadro(ui, v, lato) }).response.rect; self.occupa(z, ui.clip_rect()) } else { ui.allocate_space(vec2(w, ALTO)); }
         }
     }
     fn reparti(&mut self, ui: &mut Ui) {
