@@ -1566,11 +1566,12 @@ mod prove_menu {
         let scelte = std::cell::Cell::new((0, 0)); // voce del menu, clic sul blocchetto
         let passo = |eventi: Vec<Event>| {
             let i = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 400.))), events: eventi, ..Default::default() };
-            let o = ctx.run_ui(i, |ui| {
+            let mut o = ctx.run_ui(i, |ui| {
                 let (_, r) = ui.allocate_exact_size(vec2(200., 200.), Sense::click());
                 let (a, b) = scelte.get();
                 scelte.set((a + menu_uno(&r, "Apri la cartella") as i32, b + r.clicked() as i32));
             });
+            o.textures_delta.clear(); // qui non si disegna davvero
             o.shapes.iter().find_map(|s| if let Shape::Text(t) = &s.shape { (t.galley.text() == "Apri la cartella").then(|| t.pos + t.galley.size() / 2.) } else { None })
         };
         let clic = |p: Pos2, button| [true, false].map(|pressed| Event::PointerButton { pos: p, button, pressed, modifiers: Modifiers::NONE });
