@@ -1,0 +1,49 @@
+# Checks that everything works on every change. With a v* tag it also builds the files and publishes them under Releases.
+name: RustyHub
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # errors show on the page, without opening the log
+      - shell: bash
+        run: |
+          cargo test --locked --workspace --no-fail-fast 2>&1 | tee test.txt && exit
+          grep -A3 -E "panicked at|^error" test.txt | sed "s/^/::error::/"
+          exit 1
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: .\package.ps1
+      # the tag must match the version of the files and of the release notes
+      - shell: bash
+        run: |
+          test -f "target/RustyHub-${GITHUB_REF_NAME#v}-x86_64-pc-windows-msvc.zip"
+          grep -qF "${GITHUB_REF_NAME#v}" RELEASE_NOTES.md
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            target/RustyHub-*.zip
+            target/RustyHub-*.exe
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" target/RustyHub-*.zip target/RustyHub-*.exe target/RustyHub-*.sha256 target/THIRD-PARTY-LICENSES.txt --verify-tag --title "RustyHub ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md --generate-notes

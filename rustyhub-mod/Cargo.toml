@@ -1,6 +1,6 @@
 [package]
 name = "rustyhub-mod"
-description = "Collegamento tra una mod e RustyHub"
+description = "The link between a mod and RustyHub"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

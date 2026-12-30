@@ -1,0 +1,32 @@
+id = "clock"                   # lowercase letters, digits and hyphens; unique among your mods
+name = "Big clock"
+description = "The time in a corner of your screen."
+role = "Desktop clock"
+version = "0.1.0"
+program = "clock.exe"          # the package name in Cargo.toml
+icon = "icon.svg"              # svg, png, jpg, webp or bmp, ideally with a transparent background
+
+[[settings]]
+key = "seconds"
+name = "Show seconds"
+type = "switch"
+default = true
+
+[[settings]]
+key = "corner"
+name = "Corner"
+type = "choice"
+options = ["Top left", "Top right", "Bottom left", "Bottom right"]
+default = "Bottom right"
+
+[[settings]]
+key = "colour"
+name = "Colour"
+type = "action"
+button = "Change colour"
+
+[[settings]]
+key = "restart"                # RustyHub reads this one: it restarts the mod if it freezes
+name = "Restart if it freezes"
+type = "switch"
+default = true

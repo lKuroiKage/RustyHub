@@ -1,0 +1,11 @@
+id = "clock"
+name = "Big clock"
+version = "0.1.0"
+program = "clock.exe"
+icon = "clock.png"          # ideally with a transparent background
+
+[[settings]]
+key = "seconds"
+name = "Show seconds"
+type = "switch"             # text, choice, file, folder, action
+default = true

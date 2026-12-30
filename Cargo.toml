@@ -3,7 +3,7 @@ resolver = "3"
 members = ["rustyhub", "rustyhub-mod"]
 
 [workspace.package]
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 license = "MIT"
 
@@ -20,8 +20,8 @@ windows-core = "0.62"
 lto = "thin"
 strip = true
 
-# Per provare in fretta: cargo build --profile prova
-[profile.prova]
+# Faster test builds: cargo build --profile quick
+[profile.quick]
 inherits = "release"
 lto = "off"
 incremental = true

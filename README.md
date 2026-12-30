@@ -1,40 +1,91 @@
-# RustyHub
+<h1><img src="images/icon.png" width="44" align="top" alt=""> RustyHub</h1>
 
-[Italiano](README.it.md)
+**A dashboard for your Rust apps and mods.** Less clutter on your desktop, everything under control from one place.
 
-One icon next to the clock to turn on, configure and watch over Windows 11 mods, and to open apps written in Rust.
+### [⬇ Download RustyHub.exe](https://github.com/lKuroiKage/RustyHub/releases/latest/download/RustyHub-x86-64.exe)
 
-- **Store:** the [Rustyard](https://rustyard.store) catalogue inside the app. Install downloads a program from its author, checks its checksum and installs it. **Installers run silently after a single click**, when they support it; new projects and those with known vulnerabilities ask for one more confirmation. The checksum shows the file is the published one, not that it is safe.
-- **Mods:** programs that change Windows, each in its own process: if one freezes, RustyHub restarts it. None are included: add them or make your own.
-- **Apps:** add them from a GitHub link or a file. RustyHub checks the downloaded file's checksum, shows resource use and updates them only when you ask. RustyHub can also update itself: it’s off until you turn it on.
-- **Export and import:** settings, mods and images in a single file.
-- Italian and English.
+One file for 64-bit Windows 11: open it and you're in. Nothing else to install.
 
-Only tested on 64-bit Windows 11. Not affiliated with the Rust Foundation.
+Prefer the terminal? Paste this into PowerShell:
 
-![The RustyHub store](immagini/store.png)
+```powershell
+$d = "$env:LOCALAPPDATA\Programs\RustyHub"; mkdir $d -Force | Out-Null; curl.exe -fL -o "$d\rustyhub.exe" https://github.com/lKuroiKage/RustyHub/releases/latest/download/RustyHub-x86-64.exe; if ($?) { & "$d\rustyhub.exe" }
+```
 
-## Install
+RustyHub isn't signed, so Windows may show a SmartScreen warning the first time. Checksums and a zip with everything are on the [releases page](https://github.com/lKuroiKage/RustyHub/releases/latest).
 
-Download the zip from [Releases](../../releases/latest), extract it where you want to keep it and open `rustyhub.exe`. Nothing else to install. The program is not signed, so Windows SmartScreen may warn you. Settings are kept in `%APPDATA%\RustyHub`.
+## One icon for all your Rust apps
 
-## Make a mod
+![The icons of the Rust apps fly from the hidden tray into RustyHub, while the other icons stay](images/tray.gif)
 
-A program, an icon and a `mod.toml` file: RustyHub draws the settings page for you. See [CREATE-A-MOD.md](CREATE-A-MOD.md) and start from [`modello`](modello), the template.
+Tired of a tray full of icons? Add your Rust apps to RustyHub and their icons leave the space next to the clock. RustyHub takes their place.
 
-## Build
+Every other icon stays where it is, and closing RustyHub brings the hidden ones back. The flying icons are just for this GIF: in the app they simply disappear.
+
+## Turn your mods on and off
+
+![Turning a wallpaper mod and a top bar mod on and off from RustyHub](images/mods.gif)
+
+Each mod runs in its own process, and you can see how much memory, CPU and GPU it uses. If one freezes, RustyHub restarts it. Close RustyHub and your desktop goes back to how it was.
+
+The wallpaper and the bar in this GIF are personal mods and don't come with RustyHub. They're here to show what a mod can do: the next one can be yours.
+
+## Make your own mods
+
+![Writing a mod.toml file and turning on the new mod](images/create.gif)
+
+Never made a mod? RustyHub installs the tools for you: Rust, and Microsoft's build tools if they're missing. Start from the [template](template), a small working clock, and change it yourself.
+
+Prefer to describe it in words? Open a copy of the template in Claude Code, Gemini CLI, Codex, Cursor or another coding agent and say what you want. It comes with [instructions for agents](template/AGENTS.md): what to change, what to leave alone and how to test the mod.
+
+A mod is a program, an icon and a `mod.toml` file. RustyHub turns that file into a tile and a settings page, so you never have to draw a window. The full guide is in [CREATE-A-MOD.md](CREATE-A-MOD.md).
+
+## Open the apps you already have
+
+![Arke opens on the desktop with one click in RustyHub, and one click closes all its windows](images/apps.gif)
+
+Already use Rust apps such as Arke or Argus? Press **+** and drag the `.exe` onto the page. You can open them, close all their windows with one click, see what they use and update them from the same window.
+
+## Find new ones
+
+![The Rustyard catalogue inside RustyHub](images/store.png)
+
+The [Rustyard](https://rustyard.store) catalogue is built in: hundreds of apps written in Rust, installed with one click. You can also paste any GitHub link.
+
+RustyHub downloads each app from its author and compares its checksum with the published one. That shows the file is the original, not that it's safe: install only what you trust. When an installer supports it, it runs silently after your click.
+
+## Themes
+
+![The same window in the pixel theme and in the glossy theme](images/themes.gif)
+
+- **Pixel:** icons and background made of little squares.
+- **Glossy:** smooth icons with a 3D finish and a sharp background.
+
+Switch between them at any time, mix the two, pick another palette or use your own picture. A theme can be shared as a single image: drag it onto RustyHub to use it.
+
+## Good to know
+
+- **Moving to another PC:** settings, mods and images go into a single file.
+- **Updates:** apps update only when you ask. RustyHub can update itself, but that's off until you turn it on.
+- **Languages:** English and Italian.
+- **Your data:** settings stay in `%APPDATA%\RustyHub`. No account, no telemetry: RustyHub only goes online for Rustyard, GitHub and the icons of your apps' websites.
+- Mods and apps are real programs and can do anything you can do. Only add the ones you trust.
+
+## Build it yourself
 
 You need [Rust](https://rustup.rs) with the Visual Studio C++ build tools.
 
 ```powershell
 cargo build --release
-powershell -ExecutionPolicy Bypass -File .\assembla.ps1
+powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-`assembla.ps1` prepares a `RustyHub` folder next to the project. `pacchetto.ps1` creates the zip for a release instead.
+`build.ps1` prepares a `RustyHub` folder next to the project. `package.ps1` creates the files for a release.
 
-For testing: `cargo test --workspace`; `RUSTYHUB_DATI` moves the settings (normally in `%APPDATA%\RustyHub`) to another folder; `RUSTYHUB_PROVA=1` is for automated tests. Code and comments are in Italian.
+To run the tests: `cargo test --workspace`. `RUSTYHUB_DATA` moves the settings to another folder, and `RUSTYHUB_TEST=1` is for automated tests.
 
-## Licences
+## Licence
 
-The code is [MIT](LICENSE). It includes the fonts Doto ([OFL](rustyhub/risorse/Doto-OFL.txt)) and Cascadia Mono ([OFL](rustyhub/risorse/CascadiaMono-OFL.txt)). Library licences are in `LICENZE-COMPONENTI.txt` inside the release. Suggested apps are not included: each is downloaded from its author, under its own licence.
+[MIT](LICENSE). RustyHub includes the fonts Doto ([OFL](rustyhub/resources/Doto-OFL.txt)) and Cascadia Mono ([OFL](rustyhub/resources/CascadiaMono-OFL.txt)). The licences of all libraries are in `THIRD-PARTY-LICENSES.txt`, in every release. Apps in the catalogue belong to their authors and have their own licences.
+
+Not affiliated with the Rust Foundation.

@@ -1,5 +1,5 @@
-//! Impostazioni salvate e messaggi tra il nucleo e la finestra.
-use rustyhub_mod::Valori;
+//! Saved settings, and messages between the core and the window.
+use rustyhub_mod::Values as Valori;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
@@ -12,13 +12,13 @@ pub const PALETTE: [(&str, [&str; 5]); 5] = [
     ("Viola", ["#2f1c5e", "#7e63c6", "#c9b6ff", "#77728a", "#08060f"]),
 ];
 
-/// Aspetto e scelte generali.
-/// Come si disegnano le icone: con la loro forma, su una piastrella o a quadretti.
+/// Look and general choices.
+/// How icons are drawn: with their own shape, on a tile or in squares.
 #[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
 #[serde(rename_all = "lowercase", from = "serde_json::Value")]
 pub enum Stile { Lucida, #[default] Cubik, Pixel }
 impl From<serde_json::Value> for Stile {
-    /// Prima era solo un sì o no per i quadretti.
+    /// It used to be just a yes or no for squares.
     fn from(v: serde_json::Value) -> Self { if v == "lucida" { Stile::Lucida } else if v == "pixel" || v == true { Stile::Pixel } else { Stile::Cubik } }
 }
 
@@ -26,23 +26,23 @@ impl From<serde_json::Value> for Stile {
 #[serde(default)]
 pub struct Generali {
     pub lingua: String,
-    pub palette: [String; 5], // scuro, principale, chiaro, grigio, fondo
-    pub sfondo: String,       // vuoto: quello incluso
+    pub palette: [String; 5], // dark, main, light, grey, background
+    pub sfondo: String,       // empty: the included one
     pub ricolora: bool,
     pub sfondo_pixel: bool,
     pub cielo: bool,
     #[serde(alias = "pixel")] pub icone: Stile,
     pub elenco: bool,
-    pub scorciatoia: String, // apre RustyHub da qualsiasi programma, vuota se non c'è
-    pub aggiornamenti: bool, // dice se esce una versione nuova di RustyHub o di un'app
-    pub da_solo: bool,       // RustyHub si aggiorna da solo quando parte
-    pub ignorate: BTreeMap<String, String>, // avvisi eliminati: app e versione
-    pub configurato: bool, // la prima installazione è stata fatta
+    pub scorciatoia: String, // opens RustyHub from any program, empty if there's none
+    pub aggiornamenti: bool, // tells when a new version of RustyHub or of an app is out
+    pub da_solo: bool,       // RustyHub updates itself when it starts
+    pub ignorate: BTreeMap<String, String>, // dismissed notices: app and version
+    pub configurato: bool, // the first setup is done
 }
 impl Generali {
-    /// Lo sfondo va colorato con la palette: con Ruggine quello di RustyHub ce l'ha già.
+    /// The background needs the palette's colours: with Rust, RustyHub's already has them.
     pub fn da_ricolorare(&self) -> bool { self.ricolora && self.palette != PALETTE[0].1 }
-    /// Lo sfondo ha i colori della palette, non i suoi.
+    /// The background has the palette's colours, not its own.
     pub fn con_palette(&self) -> bool { self.da_ricolorare() || self.sfondo.is_empty() && self.palette == PALETTE[0].1 }
 }
 impl Default for Generali {
@@ -53,54 +53,54 @@ impl Default for Generali {
 #[serde(default)]
 pub struct Scelte { pub installata: bool, pub accesa: bool, pub valori: Valori }
 
-/// Quello che dicono di un'app Rustyard o GitHub. Serve solo a mostrarlo.
+/// What Rustyard or GitHub say about an app. Only for display.
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 #[serde(default)]
 pub struct Notizie {
-    pub progetto: String, // "autore/progetto" su GitHub
+    pub progetto: String, // "author/project" on GitHub
     pub sito: String,
-    pub catalogo: String, // la sua pagina su Rustyard
-    pub origine: String,  // da dove è arrivato il file
+    pub catalogo: String, // its page on Rustyard
+    pub origine: String,  // where the file came from
     pub stelle: u64,
-    pub rust: u64, // percentuale, 0 se non si sa
+    pub rust: u64, // percentage, 0 if unknown
 }
 
-/// Un'app che sta tra le mod, per i programmi che lavorano in sottofondo. `accesa` è il nome che aveva prima.
+/// An app that sits among the mods, for programs that work in the background. `accesa` is its previous name.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub struct ComeMod { #[serde(alias = "accesa")] pub sempre: bool }
 
-/// Un'app: programma completo di un altro autore.
+/// An app: a complete program by another author.
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 #[serde(default)]
 pub struct AppScelta {
     pub nome: String, pub descrizione: String, pub en: String, pub licenza: String,
-    pub da: String, // "autore/progetto" su GitHub, vuoto se aggiunta dal PC
+    pub da: String, // "author/project" on GitHub, empty if added from the PC
     pub versione: String,
     pub notizie: Notizie,
-    pub ruolo: String, // cosa sostituisce, per esempio "File Explorer"
+    pub ruolo: String, // what it replaces, for example "File Explorer"
     #[serde(skip_serializing_if = "Option::is_none")] pub come_mod: Option<ComeMod>,
-    pub exe: String, // relativo alla sua cartella in `app`, oppure intero per un programma del PC
+    pub exe: String, // relative to its folder in `app`, or complete for a program on the PC
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 #[serde(default)]
 pub struct Config { pub generali: Generali, #[serde(rename = "mod")] pub moduli: BTreeMap<String, Scelte>, pub app: BTreeMap<String, AppScelta> }
 
-/// `%APPDATA%\RustyHub`, oppure la cartella in `RUSTYHUB_DATI` per le prove.
+/// `%APPDATA%\RustyHub`, or the folder in `RUSTYHUB_DATA` for tests.
 pub fn dati() -> PathBuf {
-    std::env::var_os("RUSTYHUB_DATI").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("RustyHub"))
+    std::env::var_os("RUSTYHUB_DATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("RustyHub"))
 }
 
 impl Config {
     pub fn leggi(cartella: &Path) -> Config {
         let f = cartella.join("impostazioni.json");
-        let Ok(t) = std::fs::read_to_string(&f) else { return Config { generali: Generali { lingua: crate::lingua::di_windows().into(), ..Default::default() }, ..Default::default() } };
+        let Ok(t) = std::fs::read_to_string(&f) else { return Config { generali: Generali { lingua: crate::language::di_windows().into(), ..Default::default() }, ..Default::default() } };
         serde_json::from_str(&t).unwrap_or_else(|_| {
-            let _ = std::fs::rename(&f, cartella.join("impostazioni-rovinate.json")); // non si butta via niente
+            let _ = std::fs::rename(&f, cartella.join("impostazioni-rovinate.json")); // nothing is thrown away
             Config::default()
         })
     }
-    /// Scrive un file a parte e poi lo scambia: se il disco dà errore, le impostazioni di prima restano intere.
+    /// Writes a separate file and then swaps it: if the disk fails, the previous settings stay whole.
     pub fn salva(&self, cartella: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(cartella)?;
         let (f, nuovo) = (cartella.join("impostazioni.json"), cartella.join("impostazioni.json.nuovo"));
@@ -131,12 +131,12 @@ pub enum DaFinestra {
     Installa { id: Vec<String> },
     Generali { generali: Generali },
     Avvio { si: bool },
-    /// Aggiunge o aggiorna un'app; senza dati la toglie.
+    /// Adds or updates an app; without data it removes it.
     App { id: String, app: Option<AppScelta> },
-    /// Apre il menu che l'app avrebbe vicino all'orologio.
+    /// Opens the menu the app would have next to the clock.
     Menu { id: String },
     Esci,
-    /// I file nuovi sono al loro posto: riparte con quelli.
+    /// The new files are in place: restart with those.
     Riavvia,
     Importa { config: Config },
 }
@@ -153,7 +153,7 @@ mod prove {
     #[test]
     fn salva_e_rilegge() {
         let d = std::env::temp_dir().join(format!("rustyhub-prova-{}", std::process::id()));
-        let mut c = Config { generali: Generali { lingua: crate::lingua::di_windows().into(), ..Default::default() }, ..Default::default() };
+        let mut c = Config { generali: Generali { lingua: crate::language::di_windows().into(), ..Default::default() }, ..Default::default() };
         assert_eq!(Config::leggi(&d), c);
         c.moduli.entry("timer".into()).or_default().valori.insert("x".into(), 12.into());
         c.salva(&d).unwrap();

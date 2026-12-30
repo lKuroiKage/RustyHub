@@ -1,28 +1,28 @@
-//! Le app: programmi completi di altri autori. RustyHub li scarica dalla pagina ufficiale su GitHub, controlla l'impronta,
-//! li apre, li aggiorna su richiesta e li toglie. Nulla si scarica senza conferma.
-use crate::{config::{AppScelta, Notizie}, scaricati};
-use rustyhub_mod::fa_parte;
+//! Apps: complete programs by other authors. RustyHub downloads them from their official GitHub page, checks the checksum,
+//! opens them, updates them on request and removes them. Nothing is downloaded without confirmation.
+use crate::{config::{AppScelta, Notizie}, downloads};
+use rustyhub_mod::belongs_to;
 use rustyhub_mod::serde_json::{self, Value};
 use std::{ffi::c_void, os::windows::process::CommandExt, path::{Path, PathBuf}, process::Command};
 use windows::Win32::{Foundation::*, Graphics::Gdi::*, Networking::WinHttp::*, Security::Cryptography::*, System::{ProcessStatus::EnumProcesses, Registry::*, RemoteDesktop::ProcessIdToSessionId, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}};
 use windows_core::*;
 
-/// Consigliate (rustyfiles non ancora provata): indirizzo, descrizione in italiano e in inglese, cosa sostituisce.
+/// Suggested: address, description in Italian and in English, what it replaces.
 pub const CONSIGLIATE: [(&str, &str, &str, &str); 3] = [
     ("Koimsurai/Arke", "Gestore di file veloce", "Fast file explorer", "File Explorer"),
     ("Ray-lea/Argus", "Gestione attività moderna", "Modern task manager", "Windows Task Manager"),
     ("gelenmedya/rustyfiles", "Gestore di file con schede e anteprime", "File manager with tabs and previews", "File Explorer"),
 ];
-/// Cerca i file rimasti dopo una disinstallazione. Si scarica solo se l'utente lo chiede; se sparisse, RIMASTI_ALTRI elenca chi fa lo stesso.
+/// Finds files left after uninstalling. Downloaded only if the user asks; if it disappeared, RIMASTI_ALTRI lists alternatives.
 pub const RIMASTI: &str = "5wi5wi/RBU-Rust-Bulk-Uninstaller";
 pub const RIMASTI_ALTRI: &str = "https://rustyard.store/alternatives/revo-uninstaller/";
 const MASSIMO: u64 = 600 << 20;
 pub type Esito<T> = std::result::Result<T, String>;
 
-/// Quello che si mostra prima di scaricare.
+/// What's shown before downloading.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Proposta { pub id: String, pub app: AppScelta, pub file: String, pub indirizzo: String, pub peso: u64, pub impronta: String, pub rust: bool }
-/// Cosa c'era dentro il file aggiunto.
+/// What was inside the added file.
 #[derive(Debug, PartialEq)]
 pub enum Aggiunta { App(String, AppScelta), Mod(String) }
 
@@ -31,7 +31,7 @@ pub fn codice(nome: &str) -> String {
     let s = s.trim_matches('-').to_string();
     if s.is_empty() { "app".into() } else { s }
 }
-/// "autore/progetto" da un indirizzo di GitHub, o già scritto così.
+/// "author/project" from a GitHub address, or already written that way.
 pub fn progetto(testo: &str) -> Option<String> {
     let t = testo.trim().trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.");
     let t = match t.strip_prefix("github.com/") { Some(x) => x, None if t.matches('/').count() == 1 => t, None => return None };
@@ -41,7 +41,7 @@ pub fn progetto(testo: &str) -> Option<String> {
     (bene(a) && bene(b) && !a.contains('.')).then(|| format!("{a}/{b}"))
 }
 
-/// Il file giusto per questo PC: Windows a 64 bit. Senza installazione prima un .exe solo, poi uno .zip; con `setup` solo gli installatori.
+/// The right file for this PC: 64-bit Windows. Without installation a single .exe first, then a .zip; with `setup` only installers.
 pub fn scegli(file: &[Value], setup: bool) -> Option<&Value> {
     let punti = |f: &Value| -> Option<i32> {
         let n = f["name"].as_str()?.to_lowercase();
@@ -74,7 +74,7 @@ fn proposta(repo: &str, info: &Value, ultima: &Value, setup: bool) -> Esito<Prop
 pub fn cerca(repo: &str, setup: bool) -> Esito<Proposta> {
     let leggi = |coda: &str| -> Esito<Value> { serde_json::from_slice(&scarica(&format!("https://api.github.com/repos/{repo}{coda}"), 8 << 20, |_| {})?).map_err(|_| "GitHub ha dato una risposta inattesa.".into()) };
     let info = leggi("")?;
-    // chi cambia nome al progetto viene seguito da GitHub: l'indirizzo salvato resta quello vero
+    // GitHub follows projects that change name: the saved address stays the real one
     let repo = info["full_name"].as_str().unwrap_or(repo).to_string();
     let mut p = proposta(&repo, &info, &leggi("/releases/latest")?, setup)?;
     p.app.ruolo = ruolo_di(&p.app.nome, &repo);
@@ -82,13 +82,13 @@ pub fn cerca(repo: &str, setup: bool) -> Esito<Proposta> {
 }
 
 fn testo(v: &Value) -> String { v.as_str().unwrap_or_default().trim().into() }
-/// Solo indirizzi veri: finiscono in un pulsante.
+/// Only real addresses: they end up in a button.
 fn sito(v: &Value) -> String { let t = testo(v); if t.starts_with("https://") { t } else { String::new() } }
-/// Cosa sostituisce secondo Rustyard: prima quello che sostituisce del tutto.
+/// What it replaces according to Rustyard: first what it replaces completely.
 fn sostituisce(i: &Value) -> String { i["replaces"].as_array().and_then(|v| v.iter().find(|x| x["relation"] == "direct").or(v.first())).map_or(String::new(), |x| testo(&x["name"])) }
-/// Per un progetto di GitHub: GitHub non lo dice, Rustyard sì se lo conosce.
+/// For a GitHub project: GitHub doesn't say, Rustyard does if it knows it.
 fn ruolo_di(nome: &str, progetto_suo: &str) -> String { catalogo(&codice(nome)).filter(|i| progetto(&testo(&i["repository"])).is_some_and(|p| p.eq_ignore_ascii_case(progetto_suo))).map_or(String::new(), |i| sostituisce(&i)) }
-/// Quello salvato, o quello che si sa già senza rete.
+/// The saved one, or what's already known without the network.
 pub fn ruolo(a: &AppScelta) -> String { if a.ruolo.is_empty() { CONSIGLIATE.iter().find(|c| c.0.split('/').nth(1).is_some_and(|n| n.eq_ignore_ascii_case(&a.nome))).map_or(String::new(), |c| c.3.into()) } else { a.ruolo.clone() } }
 fn da_github(i: &Value) -> Notizie { Notizie { progetto: testo(&i["full_name"]), sito: sito(&i["homepage"]), stelle: i["stargazers_count"].as_u64().unwrap_or(0), ..Default::default() } }
 fn da_rustyard(i: &Value) -> Notizie {
@@ -96,9 +96,9 @@ fn da_rustyard(i: &Value) -> Notizie {
 }
 fn json(indirizzo: &str) -> Option<Value> { serde_json::from_slice(&scarica(indirizzo, 8 << 20, |_| {}).ok()?).ok() }
 fn catalogo(id: &str) -> Option<Value> { json(&format!("https://rustyard.store/api/v1/apps/{id}.json")).filter(|v| v["id"].is_string()) }
-/// "arke.page" da "https://arke.page/x". Diventa anche il nome di un file.
+/// "arke.page" from "https://arke.page/x". It also becomes a file name.
 pub fn host(u: &str) -> Option<&str> { u.strip_prefix("https://")?.split(['/', '?', '#']).next().filter(|h| h.contains('.') && !h.contains("..") && h.bytes().all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))) }
-/// L'icona di un sito, scaricata una volta sola.
+/// A website's icon, downloaded only once.
 pub fn icona_sito(dati: &Path, host: &str) -> Option<image::RgbaImage> {
     let f = dati.join("siti").join(host);
     let b = match std::fs::read(&f) { Ok(b) => b, Err(_) => scarica(&format!("https://{host}/favicon.ico"), 1 << 20, |_| {}).ok()? };
@@ -106,7 +106,7 @@ pub fn icona_sito(dati: &Path, host: &str) -> Option<image::RgbaImage> {
     if !f.exists() { let _ = std::fs::create_dir_all(f.parent()?); let _ = std::fs::write(&f, &b); }
     Some(i.thumbnail(64, 64).into_rgba8())
 }
-/// "arke" da "https://rustyard.store/apps/arke/".
+/// "arke" from "https://rustyard.store/apps/arke/".
 fn nel_catalogo(u: &str) -> Option<&str> { u.strip_prefix("https://rustyard.store/apps/")?.split('/').next().filter(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)) && !x.contains("..")) }
 fn riempi(a: &mut AppScelta, i: &Value, n: Notizie) {
     if a.descrizione.is_empty() { a.descrizione = testo(&i["description"]) }
@@ -115,14 +115,14 @@ fn riempi(a: &mut AppScelta, i: &Value, n: Notizie) {
     if a.ruolo.is_empty() && n.catalogo.is_empty() && !n.progetto.is_empty() { a.ruolo = ruolo_di(&a.nome, &n.progetto) }
     a.notizie = Notizie { origine: std::mem::take(&mut a.notizie.origine), ..n };
 }
-/// Dopo l'installazione: da dove è arrivato il file e cosa se ne sa. Se la rete manca non importa.
+/// After installing: where the file came from and what's known about it. If the network is missing it doesn't matter.
 fn completa(a: &mut AppScelta, [pagina, file]: [String; 2]) {
-    // la pagina, se dice di quale app si tratta; l'indirizzo dei file di GitHub invece scade dopo pochi minuti
+    // the page, if it says which app it is; the address of GitHub files expires after a few minutes instead
     a.notizie.origine = if pagina.trim_end_matches('/').matches('/').count() > 2 || file.is_empty() || file.contains("githubusercontent.com/") { pagina.clone() } else { file };
     if let Some(i) = nel_catalogo(&pagina).and_then(catalogo) { return riempi(a, &i, da_rustyard(&i)) }
     if pagina.starts_with("https://github.com/") && let Some(i) = progetto(&pagina).and_then(|p| json(&format!("https://api.github.com/repos/{p}"))) { riempi(a, &i, da_github(&i)) }
 }
-/// Per un'app già installata, su richiesta: dal progetto se si conosce, altrimenti dal nome.
+/// For an installed app, on request: from the project if known, otherwise from the name.
 pub fn informazioni(mut a: AppScelta) -> Esito<AppScelta> {
     if !a.da.is_empty() && let Some(i) = json(&format!("https://api.github.com/repos/{}", a.da)) { riempi(&mut a, &i, da_github(&i)); return Ok(a) }
     let i = catalogo(&codice(&a.nome)).filter(|i| testo(&i["name"]).eq_ignore_ascii_case(&a.nome)).ok_or("Rustyard non conosce questa app.")?;
@@ -130,28 +130,28 @@ pub fn informazioni(mut a: AppScelta) -> Esito<AppScelta> {
     Ok(a)
 }
 
-/// "v1.2.0-beta" diventa [1, 2]: gli zeri in fondo non contano.
+/// "v1.2.0-beta" becomes [1, 2]: trailing zeros don't count.
 fn numeri(v: &str) -> Option<Vec<u64>> {
     let mut n = v.trim().trim_start_matches(['v', 'V']).split(['-', '+', ' ']).next()?.split('.').map(|p| p.parse().ok()).collect::<Option<Vec<u64>>>()?;
     while n.last() == Some(&0) { n.pop(); }
     Some(n)
 }
 pub fn piu_nuova(ultima: &str, mia: &str) -> bool { matches!((numeri(ultima), numeri(mia)), (Some(a), Some(b)) if a > b) }
-/// La versione che c'è adesso secondo Windows: molte app si aggiornano da sole.
+/// The current version according to Windows: many apps update by themselves.
 fn versione_ora(a: &AppScelta) -> String {
     if nostra(a) { return a.versione.clone() }
     voce(a).map(|x| x.versione).filter(|v| !v.is_empty()).unwrap_or_else(|| a.versione.clone())
 }
-/// La sua voce tra le "App installate": vale solo se porta allo stesso programma.
+/// Its entry in "Installed apps": valid only if it leads to the same program.
 fn voce(a: &AppScelta) -> Option<Installato> {
     let suo = |p: &Path| p.as_os_str().eq_ignore_ascii_case(&a.exe);
     installati().into_iter().find(|x| suo(Path::new(x.icona.split(',').next().unwrap().trim_matches('"'))) || codice(&x.nome) == codice(&a.nome) && exe_di(x).is_some_and(|p| suo(&p)))
 }
-/// Programma e argomenti dal comando di disinstallazione, scritto in tanti modi diversi.
+/// Program and arguments from the uninstall command, which is written in many different ways.
 fn comando(c: &str) -> Option<(PathBuf, String)> {
     let c = c.trim();
     let (p, resto) = if let Some(x) = c.strip_prefix('"') { x.split_once('"')? } else {
-        // senza virgolette il percorso può avere spazi: finisce al primo ".exe" che esiste
+        // without quotes the path may have spaces: it ends at the first ".exe" that exists
         let fine: Vec<usize> = c.to_ascii_lowercase().match_indices(".exe").map(|x| x.0 + 4).filter(|i| c[*i..].is_empty() || c[*i..].starts_with(' ')).collect();
         let i = fine.iter().find(|i| Path::new(&c[..**i]).is_file()).or(fine.first()).copied().unwrap_or(c.find(' ').unwrap_or(c.len()));
         c.split_at(i)
@@ -159,19 +159,19 @@ fn comando(c: &str) -> Option<(PathBuf, String)> {
     if p.is_empty() { return None }
     let resto = resto.trim();
     if ["msiexec", "msiexec.exe"].iter().any(|m| p.eq_ignore_ascii_case(m)) || p.to_lowercase().ends_with(r"\system32\msiexec.exe") {
-        // con /I aprirebbe la modifica, non la disinstallazione
+        // with /I it would open the change dialog, not the removal
         let codice = resto.split_once('{').and_then(|x| x.1.split_once('}')).map(|x| x.0)?;
         return Some((PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\msiexec.exe"), format!("/X{{{codice}}}")))
     }
     Some((p.into(), resto.into()))
 }
-/// Avvia il disinstallatore dell'app, con le sue finestre, e aspetta. Falso se alla fine l'app c'è ancora.
+/// Starts the app's uninstaller, with its own windows, and waits. False if the app is still there at the end.
 pub fn disinstalla(a: &AppScelta) -> Esito<bool> {
     let x = voce(a).ok_or("Windows non conosce un disinstallatore per quest’app.")?;
     let (p, argomenti) = comando(&x.disinstalla).ok_or("Windows non conosce un disinstallatore per quest’app.")?;
     let prima: Vec<u32> = processi().into_iter().map(|p| p.0).collect();
     avvia_e_aspetta(&p, &argomenti).map_err(|_| "Disinstallazione non avviata.")?;
-    // molti continuano da una copia in una cartella temporanea, per poter cancellare anche sé stessi
+    // many go on from a copy in a temporary folder, to be able to delete themselves too
     let continua = || processi().iter().any(|(n, p)| !prima.contains(n) && p.contains(r"\temp\"));
     let ce = || installati().iter().any(|y| y.chiave == x.chiave && !y.nome.is_empty());
     let mut fermo = 0;
@@ -184,7 +184,7 @@ pub fn disinstalla(a: &AppScelta) -> Esito<bool> {
     }
     Ok(!ce())
 }
-/// La versione installata e, se ce n'è una più nuova, quale e dove prenderla. Poi cosa sostituisce, se non si sapeva. Chiede solo a chi già si sa che la pubblica, e non scarica nulla. Senza `chiedi` guarda solo il PC.
+/// The installed version and, if there's a newer one, which and where to get it. Then what it replaces, if unknown. Asks only those already known to publish it, and downloads nothing. Without `chiedi` it only looks at the PC.
 pub fn aggiornamento(a: &AppScelta, chiedi: bool) -> (String, Option<(String, String)>, String) {
     let mia = versione_ora(a);
     if !chiedi { return (mia, None, String::new()) }
@@ -200,10 +200,10 @@ pub fn aggiornamento(a: &AppScelta, chiedi: bool) -> (String, Option<(String, St
 struct Rete(*mut c_void);
 impl Drop for Rete { fn drop(&mut self) { unsafe { let _ = WinHttpCloseHandle(self.0); } } }
 pub fn scarica(indirizzo: &str, massimo: u64, avanza: impl Fn(u64)) -> Esito<Vec<u8>> { chiedi(indirizzo, massimo, None, avanza)?.map(|x| x.0).ok_or("GitHub ha dato una risposta inattesa.".into()) }
-/// Con `etag`, anche vuoto, il file arriva compresso e torna col suo segno. Niente se è ancora quello già scaricato.
+/// With `etag`, even empty, the file arrives compressed and comes back with its mark. None if it's still the one already downloaded.
 pub fn chiedi(indirizzo: &str, massimo: u64, etag: Option<&str>, avanza: impl Fn(u64)) -> Esito<Option<(Vec<u8>, String)>> {
-    // nelle prove, un file da qui al posto di quello in rete
-    if std::env::var_os("RUSTYHUB_PROVA").is_some() && let Some(d) = std::env::var_os("RUSTYHUB_RETE") && let Ok(b) = std::fs::read(Path::new(&d).join(indirizzo.rsplit('/').next().unwrap_or_default())) {
+    // in tests, a file from here instead of the one online
+    if std::env::var_os("RUSTYHUB_TEST").is_some() && let Some(d) = std::env::var_os("RUSTYHUB_NET") && let Ok(b) = std::fs::read(Path::new(&d).join(indirizzo.rsplit('/').next().unwrap_or_default())) {
         for i in 1..=20 { std::thread::sleep(std::time::Duration::from_millis(100)); avanza(b.len() as u64 * i / 20) }
         return Ok(Some((b, String::new())))
     }
@@ -250,31 +250,31 @@ pub fn scarica_giusto(p: &Proposta, avanza: impl Fn(u64)) -> Esito<Vec<u8>> {
     if b.len() as u64 != p.peso || (!p.impronta.is_empty() && sha256(&b) != p.impronta) { return Err("Il file scaricato non corrisponde a quello pubblicato. Non l’ho installato.".into()) }
     Ok(b)
 }
-/// Il progetto da cui prendere le versioni nuove, vuoto se non si sa.
+/// The project to get new versions from, empty if unknown.
 pub fn suo_progetto(a: &AppScelta) -> &str { if a.da.is_empty() { &a.notizie.progetto } else { &a.da } }
-/// Porta un'app all'ultima versione, dal suo progetto su GitHub. `fase` dice cosa sta facendo e quanto c'è da scaricare.
+/// Brings an app to the latest version, from its GitHub project. `fase` says what it's doing and how much there is to download.
 pub fn aggiorna(dati: &Path, id: &str, a: &AppScelta, fase: impl Fn(&'static str, u64), avanza: impl Fn(u64)) -> Esito<Aggiunta> {
     let mut p = cerca(suo_progetto(a), !nostra(a))?;
     if !piu_nuova(&p.app.versione, &versione_ora(a)) { return Err("Hai già l’ultima versione.".into()) }
-    if crate::negozio::ritirata(dati, &a.notizie.catalogo, &p.app.versione) { return Err("Rustyard ha ritirato questa versione perché non è sicura. Resta quella che hai.".into()) }
+    if crate::catalog::ritirata(dati, &a.notizie.catalogo, &p.app.versione) { return Err("Rustyard ha ritirato questa versione perché non è sicura. Resta quella che hai.".into()) }
     fase("Scarico…", p.peso);
     if nostra(a) {
         p.id = id.into();
         return installa(dati, &p, avanza).map(|x| match x { Aggiunta::App(_, n) => Aggiunta::App(id.into(), AppScelta { versione: n.versione, exe: n.exe, ..a.clone() }), x => x })
     }
-    // parte da solo: senza impronta non si può sapere se è quello vero
+    // it starts by itself: without a checksum there's no telling whether it's the real one
     if p.impronta.is_empty() { return Err("Nessuna impronta pubblicata: non posso controllare che il file sia integro.".into()) }
     let b = scarica_giusto(&p, avanza)?;
     fase("Installo…", 0);
     esegui_aggiornamento(id, a, &p.file, &b)
 }
-/// Come sopra, per un'app installata: riesce solo se Windows dice che la versione è cambiata.
+/// As above, for an installed app: it succeeds only if Windows says the version changed.
 fn esegui_aggiornamento(id: &str, a: &AppScelta, nome: &str, b: &[u8]) -> Esito<Aggiunta> {
     let prima = versione_ora(a);
     esegui_setup(nome, b, || Some(versione_ora(a)).filter(|v| piu_nuova(v, &prima)))?
         .map(|versione| Aggiunta::App(id.into(), AppScelta { versione, ..a.clone() })).ok_or("L’aggiornamento non è stato completato. C’è ancora la versione di prima.".into())
 }
-/// Scarica un installatore, lo esegue e trova cosa ha installato.
+/// Downloads an installer, runs it and finds what it installed.
 pub fn installa_setup(p: &Proposta, fase: impl Fn(&'static str, u64), avanza: impl Fn(u64)) -> Esito<Aggiunta> {
     let b = scarica_giusto(p, avanza)?;
     fase("Installo…", 0);
@@ -282,7 +282,7 @@ pub fn installa_setup(p: &Proposta, fase: impl Fn(&'static str, u64), avanza: im
     let (x, exe) = esegui_setup(&p.file, &b, || installato_da(&id, &prima, &installati()).and_then(|x| exe_di(&x).map(|e| (x, e))))?.ok_or("L’installazione non è stata completata.")?;
     Ok(Aggiunta::App(p.id.clone(), AppScelta { versione: if x.versione.is_empty() { p.app.versione.clone() } else { x.versione }, exe: exe.display().to_string(), ..p.app.clone() }))
 }
-/// Esegue un installatore già controllato, aspetta che `fatto` dica qualcosa e poi lo mette nel cestino.
+/// Runs an installer that has already been checked, waits for `fatto` to say something and then puts it in the Recycle Bin.
 fn esegui_setup<T>(nome: &str, b: &[u8], fatto: impl Fn() -> Option<T>) -> Esito<Option<T>> {
     let d = std::env::temp_dir().join(format!("rustyhub-setup-{}-{}", std::process::id(), codice(nome)));
     std::fs::create_dir_all(&d).map_err(disco)?;
@@ -292,18 +292,18 @@ fn esegui_setup<T>(nome: &str, b: &[u8], fatto: impl Fn() -> Option<T>) -> Esito
         avvia_e_aspetta(&m, &format!("/i \"{}\" /passive /norestart", f.display()))
     } else { avvia_e_aspetta(&f, silenzioso(b)) });
     let mut o = None;
-    // alcuni installatori si chiudono poco prima di aver finito
+    // some installers close shortly before they've finished
     if r.is_ok() { for i in 0..20 { if i > 0 { std::thread::sleep(std::time::Duration::from_millis(500)) } o = fatto(); if o.is_some() { break } } }
     if nel_cestino(&f) { let _ = std::fs::remove_dir(&d); }
     r.map(|_| o)
 }
-/// Come chiedere a un installatore di fare da solo: NSIS e Inno Setup. Gli altri mostrano le loro finestre.
+/// How to ask an installer to work by itself: NSIS and Inno Setup. The others show their windows.
 fn silenzioso(b: &[u8]) -> &'static str {
     let ha = |s: &[u8]| b[..b.len().min(4 << 20)].windows(s.len()).any(|x| x == s);
     if ha(b"NullsoftInst") { "/S" } else if ha(b"JR.Inno.Setup") || ha(b"Inno Setup Setup Data") { "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" } else { "" }
 }
 
-/// Scarica, controlla e mette al suo posto.
+/// Downloads, checks and puts it in place.
 pub fn installa(dati: &Path, p: &Proposta, avanza: impl Fn(u64)) -> Esito<Aggiunta> {
     let b = scarica_giusto(p, avanza)?;
     let prova = dati.join("app").join(format!("{}.nuovo", p.id));
@@ -318,8 +318,8 @@ pub fn installa(dati: &Path, p: &Proposta, avanza: impl Fn(u64)) -> Esito<Aggiun
     let _ = std::fs::remove_dir_all(&prova);
     r
 }
-/// Un file del PC: un installatore si esegue, un altro .exe resta dov'è, uno .zip si copia nella cartella di RustyHub.
-pub fn dal_pc(dati: &Path, f: &Path) -> Esito<Aggiunta> { aggiungi(dati, f).map(|x| match x { Aggiunta::App(id, mut a) => { completa(&mut a, scaricati::indirizzi(f)); Aggiunta::App(id, a) } x => x }) }
+/// A file from the PC: an installer is run, any other .exe stays where it is, a .zip is copied into RustyHub's folder.
+pub fn dal_pc(dati: &Path, f: &Path) -> Esito<Aggiunta> { aggiungi(dati, f).map(|x| match x { Aggiunta::App(id, mut a) => { completa(&mut a, downloads::indirizzi(f)); Aggiunta::App(id, a) } x => x }) }
 fn aggiungi(dati: &Path, f: &Path) -> Esito<Aggiunta> {
     let nome = f.file_stem().unwrap_or_default().to_string_lossy().to_string();
     let (id, app) = (codice(&nome), AppScelta { nome, ..Default::default() });
@@ -333,7 +333,7 @@ fn aggiungi(dati: &Path, f: &Path) -> Esito<Aggiunta> {
     let _ = std::fs::remove_dir_all(&prova);
     r
 }
-/// Dal nome, o dai segni che NSIS, Inno Setup, WiX e Squirrel lasciano all'inizio del file.
+/// From the name, or from the marks NSIS, Inno Setup, WiX and Squirrel leave at the start of the file.
 pub fn installatore(f: &Path) -> bool {
     use std::io::Read;
     if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi")) { return true }
@@ -344,7 +344,7 @@ pub fn installatore(f: &Path) -> bool {
     [&b"NullsoftInst"[..], b"JR.Inno.Setup", b".wixburn", b"SquirrelTemp"].iter().any(|s| b.windows(s.len()).any(|x| x == *s))
 }
 const RUSTUP: &str = "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe";
-/// Per creare mod: se ci sono Rust e gli strumenti di compilazione di Microsoft.
+/// To make mods: whether Rust and Microsoft's build tools are there.
 pub fn strumenti() -> (bool, bool) {
     let cartella = |v: &str| std::env::var_os(v).map(PathBuf::from);
     let rust = cartella("CARGO_HOME").or_else(|| Some(cartella("USERPROFILE")?.join(".cargo"))).is_some_and(|d| d.join(r"bin\cargo.exe").is_file());
@@ -352,7 +352,7 @@ pub fn strumenti() -> (bool, bool) {
         .args(["-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"]).creation_flags(CREATE_NO_WINDOW.0).output().is_ok_and(|o| !o.stdout.trim_ascii().is_empty()));
     (rust, ms)
 }
-/// L'installatore ufficiale di Rust, controllato. Da solo propone anche gli strumenti di Microsoft, se mancano.
+/// The official Rust installer, checked. It offers Microsoft's tools by itself, if they're missing.
 pub fn installa_strumenti(avanza: impl Fn(u64)) -> Esito<()> {
     let rete = |_| "Non riesco a collegarmi a rust-lang.org.".to_string();
     let impronta = String::from_utf8(scarica(&format!("{RUSTUP}.sha256"), 1024, |_| {}).map_err(rete)?).unwrap_or_default();
@@ -366,9 +366,9 @@ pub fn installa_strumenti(avanza: impl Fn(u64)) -> Esito<()> {
     r?;
     if strumenti().0 { Ok(()) } else { Err("Rust non risulta installato.".into()) }
 }
-/// Nel file dell'impronta può esserci anche il nome del programma.
+/// The checksum file may also contain the program's name.
 fn stessa(pubblicata: &str, vera: &str) -> bool { vera.len() == 64 && pubblicata.split_whitespace().next().is_some_and(|x| x.eq_ignore_ascii_case(vera)) }
-/// Un programma installato, come nell'elenco "App installate" di Windows.
+/// An installed program, as in the "Installed apps" list of Windows.
 #[derive(Clone, PartialEq, Debug, Default)]
 struct Installato { chiave: String, nome: String, versione: String, icona: String, cartella: String, disinstalla: String }
 fn installati() -> Vec<Installato> { unsafe {
@@ -392,7 +392,7 @@ fn installati() -> Vec<Installato> { unsafe {
     }
     o
 } }
-/// Cosa ha installato: le voci nuove o cambiate, meglio se col nome dell'installatore. Se nulla è cambiato era già installato, e vale solo il nome.
+/// What it installed: new or changed entries, ideally with the installer's name. If nothing changed it was already installed, and only the name counts.
 fn installato_da(id: &str, prima: &[Installato], dopo: &[Installato]) -> Option<Installato> {
     let suo = |x: &&Installato| { let n = codice(&x.nome); !x.nome.is_empty() && (id == n || id.starts_with(&format!("{n}-"))) };
     let nuovi: Vec<_> = dopo.iter().filter(|x| !x.nome.is_empty() && !prima.contains(x)).collect();
@@ -401,10 +401,10 @@ fn installato_da(id: &str, prima: &[Installato], dopo: &[Installato]) -> Option<
 fn exe_di(x: &Installato) -> Option<PathBuf> {
     let buono = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && p.is_file() && !codice(&p.file_stem().unwrap_or_default().to_string_lossy()).starts_with("unins");
     let icona = PathBuf::from(x.icona.rsplit_once(',').map_or(x.icona.as_str(), |i| i.0).trim_matches('"'));
-    // i .msi tengono lì una copia della sola icona
+    // .msi files keep just a copy of the icon there
     if buono(&icona) && !installatore(&icona) && !x.icona.to_lowercase().contains(r"\windows\installer\") { return Some(icona) }
     let id = codice(&x.nome);
-    // chi non dice dove si è messo, di solito è in una cartella col suo nome
+    // if it doesn't say where it went, it's usually in a folder with its own name
     let cartella = if !x.cartella.is_empty() { PathBuf::from(&x.cartella) } else {
         [("ProgramFiles", ""), ("LOCALAPPDATA", "Programs"), ("LOCALAPPDATA", ""), ("ProgramFiles(x86)", "")].iter().filter_map(|(v, d)| Some(PathBuf::from(std::env::var_os(v)?).join(d).join(&x.nome))).find(|d| !x.nome.is_empty() && d.is_dir())?
     };
@@ -420,12 +420,12 @@ fn avvia_e_aspetta(f: &Path, argomenti: &str) -> Esito<()> {
     }
     Ok(())
 }
-/// Lo avvia con le sue finestre e aspetta che finisca.
+/// Starts it with its windows and waits for it to finish.
 fn esegui_installatore(f: &Path) -> Esito<Aggiunta> {
     let prima = installati();
     avvia_e_aspetta(f, "")?;
     let id = codice(&f.file_stem().unwrap_or_default().to_string_lossy());
-    // alcuni installatori si chiudono poco prima di aver finito
+    // some installers close shortly before they've finished
     for _ in 0..10 {
         let x = installato_da(&id, &prima, &installati());
         if let Some((x, exe)) = x.and_then(|x| exe_di(&x).map(|e| (x, e))) { return Ok(Aggiunta::App(codice(&x.nome), AppScelta { nome: x.nome, versione: x.versione, exe: exe.display().to_string(), ..Default::default() })) }
@@ -434,7 +434,7 @@ fn esegui_installatore(f: &Path) -> Esito<Aggiunta> {
     Err("Non trovo un programma appena installato. Se l’installazione è riuscita, scegli qui il suo .exe.".into())
 }
 pub fn disco(e: std::io::Error) -> String { if e.raw_os_error() == Some(32) || e.kind() == std::io::ErrorKind::PermissionDenied { "L’app è aperta. Chiudila e riprova.".into() } else { "Non riesco a scrivere sul disco.".into() } }
-/// `tar` è incluso in Windows, apre gli zip e non esce mai dalla cartella indicata.
+/// `tar` comes with Windows, opens zips and never leaves the given folder.
 pub fn tar(argomenti: &[&std::ffi::OsStr]) -> bool {
     let t = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\tar.exe");
     Command::new(t).args(argomenti).creation_flags(CREATE_NO_WINDOW.0).status().is_ok_and(|s| s.success())
@@ -446,7 +446,7 @@ pub fn file_in(d: &Path) -> Vec<PathBuf> {
     while let Some(d) = da.pop() { for e in std::fs::read_dir(d).into_iter().flatten().flatten() { match e.file_type() { Ok(t) if t.is_dir() => da.push(e.path()), Ok(t) if t.is_file() => o.push(e.path()), _ => {} } } }
     o
 }
-/// Copia sopra quello che c'è: le app senza installazione tengono spesso le impostazioni accanto al programma.
+/// Copies over what's there: portable apps often keep their settings next to the program.
 pub fn copia(da: &Path, a: &Path) -> std::io::Result<()> {
     for f in file_in(da) { let x = a.join(f.strip_prefix(da).unwrap()); std::fs::create_dir_all(x.parent().unwrap())?; std::fs::copy(&f, x)?; }
     Ok(())
@@ -455,32 +455,32 @@ fn sistema(dati: &Path, prova: &Path, id: &str, app: AppScelta) -> Esito<Aggiunt
     let file = file_in(prova);
     if let Some(m) = file.iter().filter(|f| f.file_name().is_some_and(|n| n == "mod.toml")).min_by_key(|f| f.components().count()) {
         let cartella = m.parent().unwrap();
-        let d = crate::definizione::Definizione::leggi(cartella).map_err(|_| "Il file mod.toml di questa mod non è valido.")?;
+        let d = crate::definition::Definizione::leggi(cartella).map_err(|_| "Il file mod.toml di questa mod non è valido.")?;
         copia(cartella, &dati.join("mod").join(&d.id)).map_err(disco)?;
         return Ok(Aggiunta::Mod(d.id));
     }
-    // il programma col nome dell'app, altrimenti il primo meno nascosto nelle cartelle
+    // the program with the app's name, otherwise the first one least buried in folders
     let nome = |f: &Path| codice(&f.file_stem().unwrap_or_default().to_string_lossy());
     let exe = file.iter().filter(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
         .min_by_key(|f| { let n = nome(f); (!(n == id || id.starts_with(&n) || n.starts_with(id)), f.components().count(), n) }).ok_or("Qui dentro non c’è un programma.")?;
-    // accanto a un programma da riga di comando può esserci quello con la finestra
+    // next to a command-line program there may be the one with a window
     let gui = exe.with_file_name(format!("{}-gui.exe", exe.file_stem().unwrap_or_default().to_string_lossy()));
     let exe = if gui.is_file() { &gui } else { exe };
     let dove = dati.join("app").join(id);
-    // se è aperta non si tocca nulla: metà file vecchi e metà nuovi non funzionerebbero
+    // if it's open nothing is touched: half old and half new files wouldn't work
     if !aperti(&prefisso(dati, id, &app)).is_empty() { return Err("L’app è aperta. Chiudila e riprova.".into()) }
     copia(prova, &dove).map_err(disco)?;
     Ok(Aggiunta::App(id.into(), AppScelta { exe: exe.strip_prefix(prova).unwrap().display().to_string(), ..app }))
 }
 
-/// Il programma da aprire. Il percorso è relativo se l'app sta nella cartella di RustyHub.
+/// The program to open. The path is relative if the app is in RustyHub's folder.
 pub fn programma(dati: &Path, id: &str, a: &AppScelta) -> PathBuf { dati.join("app").join(id).join(&a.exe) }
-/// Nostra: scaricata o copiata da noi. Altrimenti è un programma del PC, che non si tocca.
+/// Ours: downloaded or copied by us. Otherwise it's a program on the PC, which isn't touched.
 pub fn nostra(a: &AppScelta) -> bool { !Path::new(&a.exe).is_absolute() }
-/// Cartella o programma, da confrontare con `fa_parte`.
+/// Folder or program, to compare with `belongs_to`.
 pub fn prefisso(dati: &Path, id: &str, a: &AppScelta) -> String { if nostra(a) { format!("{}\\", dati.join("app").join(id).display()) } else { a.exe.clone() }.replace('/', "\\").to_lowercase() }
 
-/// I processi dell'utente. I servizi di Windows no: restano accesi anche ad app chiusa.
+/// The user's processes. Not the Windows services: they keep running even with the app closed.
 pub fn processi() -> Vec<(u32, String)> { pid().into_iter().filter_map(|p| Some((p, percorso(p)?))).collect() }
 pub fn pid() -> Vec<u32> { unsafe {
     let (mut v, mut n) = (vec![0u32; 4096], 0);
@@ -488,7 +488,7 @@ pub fn pid() -> Vec<u32> { unsafe {
     v.truncate(n as usize / 4);
     v
 } }
-/// Il programma di un processo dell'utente, minuscolo.
+/// The program of one of the user's processes, lowercase.
 pub fn percorso(p: u32) -> Option<String> { unsafe {
     let mut sessione = 0;
     if ProcessIdToSessionId(p, &mut sessione).is_err() || sessione == 0 { return None }
@@ -497,13 +497,13 @@ pub fn percorso(p: u32) -> Option<String> { unsafe {
     QueryFullProcessImageNameW(*h, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut l).ok()?;
     Some(String::from_utf16_lossy(&b[..l as usize]).to_lowercase())
 } }
-pub fn aperti(prefisso: &str) -> Vec<u32> { processi().into_iter().filter(|p| fa_parte(prefisso, &p.1)).map(|p| p.0).collect() }
+pub fn aperti(prefisso: &str) -> Vec<u32> { processi().into_iter().filter(|p| belongs_to(prefisso, &p.1)).map(|p| p.0).collect() }
 pub fn apri(p: &Path) -> bool { apri_con(p, "") }
 pub fn apri_con(p: &Path, argomenti: &str) -> bool { unsafe {
-    // come un doppio clic: se il programma chiede i permessi di amministratore, Windows lo domanda
+    // like a double click: if the program wants administrator rights, Windows asks
     ShellExecuteW(None, w!("open"), &HSTRING::from(p), &HSTRING::from(argomenti), &HSTRING::from(p.parent().unwrap_or(p)), SW_SHOWNORMAL).0 as isize > 32
 } }
-/// Le sue finestre in vista, dalla più in alto. Quelle di servizio, visibili solo per Windows, non contano.
+/// Its visible windows, topmost first. Helper windows, visible only to Windows, don't count.
 fn finestre(pid: &[u32]) -> Vec<HWND> { unsafe {
     extern "system" fn una(h: HWND, l: LPARAM) -> BOOL { unsafe {
         let (o, mut p) = (&mut *(l.0 as *mut (&[u32], Vec<HWND>)), 0);
@@ -515,19 +515,19 @@ fn finestre(pid: &[u32]) -> Vec<HWND> { unsafe {
     let _ = EnumWindows(Some(una), LPARAM(&mut o as *mut _ as isize));
     o.1
 } }
-/// Chiede alle sue finestre di chiudersi, come la X: l'app può ancora chiedere di salvare.
-/// Falso se Windows non lo permette: succede con le app avviate come amministratore.
+/// Asks its windows to close, like the X: the app can still ask to save.
+/// False if Windows doesn't allow it: it happens with apps started as administrator.
 pub fn chiudi(pid: &[u32]) -> bool { let mut si = false; for h in finestre(pid) { si |= unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok() } si }
-/// Falso se tutte le sue finestre sono nascoste: molte app, chiuse con la X, restano vicino all'orologio.
+/// False if all its windows are hidden: many apps, closed with the X, stay next to the clock.
 pub fn in_vista(pid: &[u32]) -> bool { !finestre(pid).is_empty() }
-/// Porta l'app in primo piano. Se non ci riesce la riapre: quelle che accettano una sola copia si mostrano da sole.
+/// Brings the app to the front. If that fails it opens it again: single-instance apps show themselves.
 pub fn mostra(prefisso: &str, p: &Path) { unsafe {
     if let Some(&h) = finestre(&aperti(prefisso)).first() && (!IsIconic(h).as_bool() || ShowWindowAsync(h, SW_RESTORE).as_bool()) && SetForegroundWindow(h).as_bool() { return }
     apri(p);
 } }
-/// Ferma un'app rimasta in background. I processi si rileggono adesso: un numero vecchio potrebbe essere passato a un altro programma.
+/// Ends an app left in the background. Processes are read again now: an old number may have passed to another program.
 pub fn termina(prefisso: &str) { for p in aperti(prefisso) { unsafe { if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, p) { let _ = TerminateProcess(h, 0); let _ = CloseHandle(h); } } } }
-/// Mette nel cestino la cartella dell'app.
+/// Puts the app's folder in the Recycle Bin.
 pub fn cestina(dati: &Path, id: &str) -> bool { nel_cestino(&dati.join("app").join(id)) }
 pub fn nel_cestino(d: &Path) -> bool { unsafe {
     if !d.exists() { return true }
@@ -536,7 +536,7 @@ pub fn nel_cestino(d: &Path) -> bool { unsafe {
     SHFileOperationW(&mut o) == 0 && !d.exists()
 } }
 
-/// L'icona del programma, grande, come immagine PNG.
+/// The program's icon, large, as a PNG image.
 pub fn icona(p: &Path) -> Option<Vec<u8>> { unsafe {
     let mut nome = [0u16; 260];
     for (i, c) in p.to_str()?.encode_utf16().take(259).enumerate() { nome[i] = c }
@@ -553,7 +553,7 @@ pub fn icona(p: &Path) -> Option<Vec<u8>> { unsafe {
         if DrawIconEx(dc, 0, 0, h[0], l, l, 0, None, DI_NORMAL).is_ok() {
             let _ = GdiFlush();
             let mut v = std::slice::from_raw_parts(bit as *const u8, (l * l * 4) as usize).to_vec();
-            // Windows dà i colori già moltiplicati per la trasparenza
+            // Windows gives colours already multiplied by alpha
             for c in v.chunks_exact_mut(4) { c.swap(0, 2); let a = c[3] as u32; if a > 0 { for x in &mut c[..3] { *x = (*x as u32 * 255 / a).min(255) as u8 } } }
             let mut png = std::io::Cursor::new(vec![]);
             o = image::RgbaImage::from_raw(l as u32, l as u32, v).and_then(|i| i.write_to(&mut png, image::ImageFormat::Png).ok()).map(|_| png.into_inner());
@@ -584,12 +584,14 @@ mod prove {
         assert_eq!(i(&["arke-0.15.2-arm64-setup.exe", "arke-0.15.2-setup.exe", "arke-0.15.2-setup.exe.sha256", "arke.exe", "install.sh"]).as_deref(), Some("arke-0.15.2-setup.exe"));
         assert_eq!(i(&["rbu-0.8.0-aarch64-setup.exe", "rbu-0.8.0-x86_64-pc-windows-msvc.zip", "rbu-0.8.0-x86_64-setup.exe"]).as_deref(), Some("rbu-0.8.0-x86_64-setup.exe"));
         assert_eq!(i(&["x.zip", "x.exe"]), None);
+        // our loose .exe has this name because updates must take the .zip, in older versions too
+        assert_eq!(s(&["RustyHub-0.5.2-x86_64-pc-windows-msvc.zip", "RustyHub-x86-64.exe"]).as_deref(), Some("RustyHub-0.5.2-x86_64-pc-windows-msvc.zip"));
         assert_eq!(s(&["arke-0.15.2-arm64.exe", "arke-0.15.2-setup.exe", "arke-0.15.2.exe", "arke-0.15.2.exe.sha256", "arke.exe"]).as_deref(), Some("arke-0.15.2.exe"));
         assert_eq!(s(&["Argus_0.10.0_arm64.exe", "Argus_0.10.0_x64-setup.exe", "Argus_0.10.0_x64.exe"]).as_deref(), Some("Argus_0.10.0_x64.exe"));
         assert_eq!(s(&["rustyfiles-osx-Portable.zip", "rustyfiles-win-arm64-Portable.zip", "rustyfiles-win-Portable.zip", "rustyfiles-win-Setup.exe"]).as_deref(), Some("rustyfiles-win-Portable.zip"));
         assert_eq!(s(&["x-linux-x86_64.zip", "x-setup.exe", "x.dmg"]), None);
     }
-    /// Un installatore che finisce senza cambiare nulla non è un aggiornamento, e non lascia file in giro.
+    /// An installer that ends without changing anything isn't an update, and leaves no files around.
     #[test]
     fn aggiornamento_non_riuscito() {
         let b = std::fs::read(r"C:\Windows\System32\whoami.exe").unwrap();
@@ -620,7 +622,7 @@ mod prove {
         let dati = d.join("dati");
         let Aggiunta::App(id, a) = dal_pc(&dati, &zip("Coso", &[("Update.exe", "u"), ("coso.exe", "1"), ("current/coso.exe", "c")])).unwrap() else { panic!() };
         assert_eq!((id.as_str(), a.exe.as_str(), nostra(&a)), ("coso", "coso.exe", true));
-        // un aggiornamento cambia il programma e tiene le impostazioni dell'app
+        // an update changes the program and keeps the app's settings
         std::fs::write(dati.join("app/coso/mie.json"), "{}").unwrap();
         std::fs::write(d.join("s-Coso/coso.exe"), "2").unwrap();
         dal_pc(&dati, &zip("Coso", &[("altro.txt", "")])).unwrap();
@@ -634,12 +636,12 @@ mod prove {
         assert!(dal_pc(&dati, &d.join("rotto.zip")).is_err());
         std::fs::remove_dir_all(d).unwrap();
     }
-    /// Un .zip ostile non deve scrivere fuori dalla sua cartella.
+    /// A hostile .zip must not write outside its folder.
     #[test]
     fn zip_ostile() {
         let d = cartella("ostile");
         let crc = |b: &[u8]| !b.iter().fold(!0u32, |c, x| (0..8).fold(c ^ *x as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB88320 } else { c >> 1 }));
-        // tar non crea questi file: lo .zip si scrive a mano, un file alla volta. Con `legame` è un collegamento
+        // tar doesn't create these files: the .zip is written by hand, one file at a time. With `legame` it's a link
         let zip = |file: &[(&str, &str, bool)]| {
             let (mut o, mut indice) = (vec![], vec![]);
             for (n, t, legame) in file {
@@ -658,7 +660,7 @@ mod prove {
         let dati = d.join("dati");
         let assoluto = d.join("fuori.txt").display().to_string();
         let prova = |nome: &str, file: &[(&str, &str, bool)]| { let z = d.join(format!("{nome}.zip")); std::fs::write(&z, zip(file)).unwrap(); dal_pc(&dati, &z).is_ok() };
-        assert!(prova("buono", &[("buono.exe", "x", false)])); // lo .zip scritto a mano è valido
+        assert!(prova("buono", &[("buono.exe", "x", false)])); // the hand-written .zip is valid
         for (i, n) in ["../fuori.txt", "../../../fuori.txt", "..\\..\\..\\fuori.txt", "a/../../../../fuori.txt", &assoluto, &assoluto.replace('\\', "/"), "/fuori.txt"].into_iter().enumerate() { prova(&format!("o{i}"), &[("coso.exe", "x", false), (n, "x", false)]); }
         prova("legame", &[("coso.exe", "x", false), ("l", "../../..", true), ("l/fuori.txt", "x", false)]);
         prova("legame2", &[("coso.exe", "x", false), ("l", &d.display().to_string(), true), ("l/fuori.txt", "x", false)]);
@@ -696,13 +698,13 @@ mod prove {
         let mut a = AppScelta { notizie: Notizie { origine: "https://o".into(), ..Default::default() }, ..Default::default() };
         riempi(&mut a, &i, da_rustyard(&i));
         assert_eq!((a.descrizione.as_str(), a.licenza.as_str(), a.ruolo.as_str()), ("File", "AGPL-3.0", "B"));
-        a.ruolo = "Mio".into(); riempi(&mut a, &i, da_rustyard(&i)); assert_eq!(ruolo(&a), "Mio"); // quello scritto a mano resta
+        a.ruolo = "Mio".into(); riempi(&mut a, &i, da_rustyard(&i)); assert_eq!(ruolo(&a), "Mio"); // the one written by hand stays
         assert_eq!(ruolo(&AppScelta { nome: "argus".into(), ..Default::default() }), "Windows Task Manager");
         assert_eq!(sostituisce(&serde_json::json!({"replaces":[]})) + &ruolo(&AppScelta { nome: "Coso".into(), ..Default::default() }), "");
         assert_eq!(sostituisce(&serde_json::json!({"replaces":[{"name":"C","relation":"partial"}]})), "C");
         assert_eq!(a.notizie, Notizie { progetto: "Koimsurai/Arke".into(), sito: "".into(), catalogo: "https://rustyard.store/apps/arke/".into(), origine: "https://o".into(), stelle: 30767, rust: 99 });
     }
-    /// Con la rete: `cargo test -p rustyhub notizie_vere -- --ignored --nocapture`
+    /// Needs the network: `cargo test -p rustyhub notizie_vere -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn notizie_vere() {
@@ -716,10 +718,10 @@ mod prove {
         let v = |n: &str, ver: &str| Installato { chiave: n.into(), nome: n.into(), versione: ver.into(), ..Default::default() };
         let (id, prima) = ("argus-0-10-0-x64-setup", [v("Altro", "1"), v("Arg", "1")]);
         let c = |dopo: &[Installato]| installato_da(id, &prima, dopo).map(|x| x.nome);
-        assert_eq!(c(&prima), None); // annullata
-        assert_eq!(c(&[v("Altro", "2"), v("Arg", "1"), v("Argus", "0.10.0")]).as_deref(), Some("Argus")); // intanto se n'è aggiornato un altro
+        assert_eq!(c(&prima), None); // cancelled
+        assert_eq!(c(&[v("Altro", "2"), v("Arg", "1"), v("Argus", "0.10.0")]).as_deref(), Some("Argus")); // meanwhile another one was updated
         assert_eq!(c(&[v("Altro", "1"), v("Arg", "1"), v("Nome diverso", "1")]).as_deref(), Some("Nome diverso"));
-        assert_eq!(installato_da(id, &[v("Argus", "1")], &[v("Argus", "1")]).map(|x| x.nome).as_deref(), Some("Argus")); // c'era già
+        assert_eq!(installato_da(id, &[v("Argus", "1")], &[v("Argus", "1")]).map(|x| x.nome).as_deref(), Some("Argus")); // it was already there
         assert!(!installati().is_empty());
     }
     #[test]
@@ -748,12 +750,12 @@ mod prove {
         let e = Path::new(r"C:\Windows\explorer.exe");
         assert!(icona(e).unwrap().starts_with(b"\x89PNG"));
         assert!(icona(Path::new(r"C:\niente.exe")).is_none());
-        // tra i servizi (sessione 0, come su GitHub) non si deve trovare
+        // among the services (session 0, as on GitHub) it must not be found
         let (io, mut sessione) = (std::process::id(), 0);
         unsafe { ProcessIdToSessionId(io, &mut sessione) }.unwrap();
         assert_eq!(aperti(&std::env::current_exe().unwrap().display().to_string().to_lowercase()).contains(&io), sessione != 0);
     }
-    /// Legge GitHub davvero, senza scaricare programmi.
+    /// Really reads GitHub, without downloading programs.
     #[test]
     #[ignore]
     fn github_vero() {
