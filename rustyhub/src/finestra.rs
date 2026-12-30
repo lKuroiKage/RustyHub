@@ -1,5 +1,5 @@
 //! La finestra. È un processo a parte: chiusa, non occupa nulla. Aspetto: Design/RustyHub.html.
-use crate::{app::{self, Aggiunta, Proposta}, valigia, cielo::{self, Cielo}, config::*, consumi::{self, Misure}, definizione::{self, Campo, Definizione, Tipo}, lingua::{LINGUE, traduci}, retino, rilievo, negozio::{self, Catalogo}, tasti, tema};
+use crate::{app::{self, Aggiunta, Proposta}, valigia, cielo::{self, Cielo}, config::*, consumi::{self, Misure}, definizione::{self, Campo, Definizione, Tipo}, lingua::{LINGUE, traduci}, retino, rilievo, rinnova, negozio::{self, Catalogo}, tasti, tema};
 use eframe::egui::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::{Foundation::HWND, Graphics::Dwm::*, System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess}, UI::WindowsAndMessaging::{HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindow}};
@@ -36,7 +36,7 @@ mod vetrina;
 enum Pagina { Negozio, Scheda(String), Casa, Voce(String), Aggiungi, Impostazioni, Installa }
 /// Ciò che arriva dagli altri thread.
 enum Arrivo { Negozio(Result<Catalogo, String>), Vetrina(String, Stile, usize, Vec<u8>), Salvato(Result<PathBuf, String>), Nucleo(VersoFinestra), Icona(String, Stile, Option<(usize, [Vec<u8>; 3])>), Sito(String, Option<image::RgbaImage>), Versione(String, String, Option<(String, String)>, String), Sfondo(Option<ColorImage>), File(Scelto, PathBuf),
-    Trovata(Result<Proposta, String>, Option<String>), Avanza(u64), Fase(&'static str, u64), Aggiunta(Result<Aggiunta, String>), Esportato(Result<(), String>), Importato(Result<Config, String>), Tolta(String, bool), Disinstallata(String, Option<ComeMod>, Result<bool, String>), Strumenti(Option<Result<(), String>>, (bool, bool)), Tema(Result<tema::Letto, String>) }
+    Trovata(Result<Proposta, String>, Option<String>), Hub(Result<Option<Proposta>, String>, bool), Rinnovato(Result<(), String>), Avanza(u64), Fase(&'static str, u64), Aggiunta(Result<Aggiunta, String>), Esportato(Result<(), String>), Importato(Result<Config, String>), Tolta(String, bool), Disinstallata(String, Option<ComeMod>, Result<bool, String>), Strumenti(Option<Result<(), String>>, (bool, bool)), Tema(Result<tema::Letto, String>) }
 #[derive(Clone)]
 enum Scelto { Sfondo, Campo(String, String), Voce(String, String), Programma, Esporta, Importa, EsportaTema }
 
@@ -60,7 +60,10 @@ fn mono(corpo: f32) -> FontId { FontId::new(corpo, FontFamily::Monospace) }
 fn grasso(corpo: f32) -> FontId { FontId::new(corpo, FontFamily::Name("grasso".into())) }
 fn punti(corpo: f32) -> FontId { FontId::new(corpo, FontFamily::Name("punti".into())) }
 
+/// RustyHub tra gli avvisi: un'app non può avere questo nome.
+const SE_STESSO: &str = "rustyhub:";
 struct Finestra {
+    hub: Option<Proposta>, cerco_hub: bool, in_alto: bool, // versione nuova di RustyHub; la si sta cercando; nelle impostazioni l'esito va accanto agli aggiornamenti
     link: String, proposta: Option<(Proposta, bool)>, lavoro: Option<(&'static str, u64, u64)>, esito: Option<(bool, String)>, conferma: Option<PathBuf>,
     stile: Stile, viste: BTreeMap<String, AppScelta>, mancano: BTreeSet<String>, // app già preparate, e quelle da riscaricare
     strumenti: Option<(bool, bool)>, creo: bool, premi: Option<&'static str>, // Rust e strumenti di Microsoft; se li si vuole installare; aspetto una scorciatoia, con cosa non andava
@@ -148,6 +151,7 @@ impl Finestra {
         let dati = dati();
         let config = Config::leggi(&dati);
         let mut io = Finestra {
+            hub: None, cerco_hub: false, in_alto: false,
             link: String::new(), proposta: None, lavoro: None, esito: None, conferma: None, strumenti: None, creo: false, premi: None, tema: None, resti: None, niente_rimasti: None, vetrina: Default::default(), chiedo_icona: vetrina::icone(dati.clone(), tx.clone(), ctx.clone()), stile: Stile::Cubik, viste: BTreeMap::new(), mancano: BTreeSet::new(),
             col: Colori::da(&config.generali.palette), config, stati: BTreeMap::new(), avvio: false, collegata: false, moduli: vec![], dati,
             pagina: Pagina::Casa, app: false, filtro: String::new(), scelte: None, bozze: HashMap::new(), misure, storia: HashMap::new(), ultima: Instant::now(),
@@ -160,6 +164,7 @@ impl Finestra {
             if io.moduli.is_empty() { io.config.generali.configurato = true; io.sporco = true; io.app = true } else { io.pagina = Pagina::Installa }
         }
         io.carica_sfondo(&ctx);
+        if io.config.generali.aggiornamenti { io.guarda_hub(&ctx, false) }
         let (t, c) = (io.tx.clone(), ctx.clone());
         std::thread::spawn(move || { let _ = t.send(Arrivo::Strumenti(None, app::strumenti())); c.request_repaint(); });
         io
@@ -283,7 +288,20 @@ impl Finestra {
     /// Gli avvisi non ancora eliminati: app, nome, versione di adesso, versione nuova, pagina.
     fn avvisi(&self) -> Vec<[String; 5]> {
         let g = &self.config.generali;
-        self.config.app.iter().filter_map(|(id, a)| { let (v, u) = self.nuove.get(id)?; (g.ignorate.get(id) != Some(v)).then(|| [id, &a.nome, &a.versione, v, u].map(String::clone)) }).collect()
+        let hub = self.hub.iter().map(|p| [SE_STESSO, "RustyHub", env!("CARGO_PKG_VERSION"), &p.app.versione, ""].map(String::from));
+        hub.chain(self.config.app.iter().filter_map(|(id, a)| { let (v, u) = self.nuove.get(id)?; Some([id, &a.nome, &a.versione, v, u].map(String::clone)) })).filter(|x| g.ignorate.get(&x[0]) != Some(&x[3])).collect()
+    }
+    /// Chiede a GitHub se c'è un RustyHub più nuovo. `detto`: l'ha chiesto l'utente, che aspetta una risposta.
+    fn guarda_hub(&mut self, ctx: &Context, detto: bool) {
+        self.cerco_hub = true;
+        let (t, c) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || { let _ = t.send(Arrivo::Hub(rinnova::cerca(), detto)); c.request_repaint(); });
+    }
+    fn aggiorna_hub(&mut self, ctx: &Context) {
+        let Some(p) = self.hub.clone().filter(|_| self.lavoro.is_none()) else { return };
+        if self.pagina != Pagina::Impostazioni { self.vai(Pagina::Impostazioni) }
+        self.lavora(ctx, "Scarico…", p.peso, move |avanza| Arrivo::Rinnovato(rinnova::installa(&p, avanza)));
+        self.in_alto = true;
     }
     /// La campanella: col cerchietto del colore principale solo se c'è qualcosa da leggere.
     fn campanella(&mut self, ui: &mut Ui) {
@@ -307,7 +325,7 @@ impl Finestra {
             if !v.is_empty() { ui.add_space(4.); if ui.button(self.t("Elimina tutti")).clicked() { via = v.clone() } }
         });
         for [id, _, _, n, _] in via { self.config.generali.ignorate.insert(id, n); self.sporco = true; }
-        if let Some(id) = su { self.aggiorna(ui.ctx(), &id, None) }
+        if let Some(id) = su { if id == SE_STESSO { self.aggiorna_hub(ui.ctx()) } else { self.aggiorna(ui.ctx(), &id, None) } }
     }
     fn migliaia(&self, n: u64) -> String { if n < 1000 { return n.to_string() } let t = format!("{:.1}k", n as f64 / 1000.); if self.config.generali.lingua == "it" { t.replace('.', ",") } else { t } }
     fn numeri(&self, id: &str) -> [String; 3] {
@@ -370,6 +388,11 @@ impl Finestra {
                 }
                 Arrivo::Avanza(n) => if let Some(l) = &mut self.lavoro { l.1 = n },
                 Arrivo::Fase(t, n) => if self.lavoro.is_some() { self.lavoro = Some((t, 0, n)) },
+                Arrivo::Hub(r, detto) => { self.cerco_hub = false; match r {
+                    Ok(p) => { if detto && p.is_none() { self.esito = Some((false, "Hai già l’ultima versione.".into())) } self.hub = p }
+                    Err(e) => if detto { self.esito = Some((true, e)) }
+                } }
+                Arrivo::Rinnovato(r) => { self.lavoro = None; self.esito = Some(match r { Ok(()) => { self.hub = None; self.chiudo = true; invia(DaFinestra::Riavvia); (false, "Riavvio RustyHub…".into()) } Err(e) => (true, e) }) }
                 Arrivo::Trovata(r, quale) => { self.lavoro = None; self.niente_rimasti = self.niente_rimasti.filter(|_| r.is_err()).map(|_| true); match r {
                     Err(e) => { if let Some(r) = &mut self.resti { r.1 = false } self.esito = Some((true, e)) }
                     Ok(mut p) => {
@@ -439,7 +462,7 @@ impl Finestra {
     /// Un lavoro lungo alla volta, in un altro thread. `f` riceve la funzione con cui dire a che punto è.
     fn lavora(&mut self, ctx: &Context, testo: &'static str, tutto: u64, f: impl FnOnce(&dyn Fn(u64)) -> Arrivo + Send + 'static) {
         if self.lavoro.is_some() { return }
-        self.lavoro = Some((testo, 0, tutto)); self.esito = None; self.proposta = None; self.conferma = None;
+        self.in_alto = false; self.lavoro = Some((testo, 0, tutto)); self.esito = None; self.proposta = None; self.conferma = None;
         let (t, c) = (self.tx.clone(), ctx.clone());
         std::thread::spawn(move || { let a = f(&|n| { let _ = t.send(Arrivo::Avanza(n)); }); let _ = t.send(a); c.request_repaint(); });
     }
@@ -1391,10 +1414,21 @@ impl Finestra {
                 if b.clicked() { premi = if premi.is_some() { None } else { Some("") }; b.surrender_focus() } else if premi.is_some() && b.clicked_elsewhere() { premi = None }
                 if !g.scorciatoia.is_empty() && premi.is_none() && ui.button(self.t("Rimuovi")).clicked() { g.scorciatoia.clear() }
             });
-            self.riga(ui, false, self.t("Avvisa se escono aggiornamenti delle app"), "", |ui| if self.sw(ui, g.aggiornamenti, self.t("Avvisa se escono aggiornamenti delle app")) { g.aggiornamenti = !g.aggiornamenti });
             self.riga(ui, false, self.t("Dove stanno le impostazioni"), &self.dati.display().to_string(), |ui| if ui.button(self.t("Apri la cartella")).clicked() { apri_cartella(self.dati.clone()) });
         });
         self.premi = premi;
+        let (mut cerca, mut rinnova) = (false, false);
+        let nota = self.hub.as_ref().map_or(String::new(), |p| format!("{} {}", p.app.versione, self.t("disponibile")));
+        self.pannello(ui, |ui| {
+            self.capitolo(ui, self.t("Aggiornamenti"));
+            self.riga(ui, true, concat!("RustyHub ", env!("CARGO_PKG_VERSION")), &nota, |ui| match &self.hub {
+                Some(p) => rinnova = ui.add_enabled(self.lavoro.is_none() && !self.chiudo, self.primo(&format!("{} {}", self.t("Aggiorna alla"), p.app.versione))).clicked(),
+                None => cerca = ui.add_enabled(!self.cerco_hub && self.lavoro.is_none() && !self.chiudo, Button::new(self.t("Controlla aggiornamenti"))).clicked(),
+            });
+            self.riga(ui, false, self.t("Aggiorna RustyHub da solo"), self.t("Quando parte. Scarica la versione nuova da GitHub, ne controlla l’impronta e si riavvia"), |ui| if self.sw(ui, g.da_solo, self.t("Aggiorna RustyHub da solo")) { g.da_solo = !g.da_solo });
+            self.riga(ui, false, self.t("Avvisa se escono aggiornamenti"), self.t("Di RustyHub e delle app"), |ui| if self.sw(ui, g.aggiornamenti, self.t("Avvisa se escono aggiornamenti")) { g.aggiornamenti = !g.aggiornamenti });
+        });
+        if self.in_alto { self.novita(ui) }
         let mut ricarica = false;
         self.pannello(ui, |ui| {
             self.capitolo(ui, self.t("Tema"));
@@ -1469,7 +1503,7 @@ impl Finestra {
                 None => if ui.add_enabled(self.lavoro.is_none(), Button::new(self.t("Importa"))).clicked() { self.scegli_file(ui.ctx(), Scelto::Importa, false, &["zip".into()]) },
             });
         });
-        self.novita(ui);
+        if !self.in_alto { self.novita(ui) }
         self.pannello(ui, |ui| {
             self.capitolo(ui, self.t("Info"));
             self.riga(ui, true, &format!("{} {}", self.t("Versione"), env!("CARGO_PKG_VERSION")), self.t("Non affiliato alla Rust Foundation"), |_| {});
@@ -1479,8 +1513,10 @@ impl Finestra {
         if g != self.config.generali {
             let cambia = g.aggiornamenti != self.config.generali.aggiornamenti;
             self.config.generali = g; self.sporco = true;
-            if cambia { self.nuove.clear(); self.chieste.clear(); self.viste.clear(); self.guarda_app(ui.ctx()) }
+            if cambia { self.nuove.clear(); self.chieste.clear(); self.viste.clear(); self.guarda_app(ui.ctx()); if self.config.generali.aggiornamenti { self.guarda_hub(ui.ctx(), false) } }
         }
+        if cerca { self.esito = None; self.in_alto = true; self.guarda_hub(ui.ctx(), true) }
+        if rinnova { self.aggiorna_hub(ui.ctx()) }
         if ricarica { self.carica_sfondo(ui.ctx()) }
         if va { self.vai(Pagina::Installa) }
         if chiudi { self.chiudo = true; esci() }

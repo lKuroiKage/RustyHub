@@ -136,7 +136,7 @@ fn numeri(v: &str) -> Option<Vec<u64>> {
     while n.last() == Some(&0) { n.pop(); }
     Some(n)
 }
-fn piu_nuova(ultima: &str, mia: &str) -> bool { matches!((numeri(ultima), numeri(mia)), (Some(a), Some(b)) if a > b) }
+pub fn piu_nuova(ultima: &str, mia: &str) -> bool { matches!((numeri(ultima), numeri(mia)), (Some(a), Some(b)) if a > b) }
 /// La versione che c'è adesso secondo Windows: molte app si aggiornano da sole.
 fn versione_ora(a: &AppScelta) -> String {
     if nostra(a) { return a.versione.clone() }

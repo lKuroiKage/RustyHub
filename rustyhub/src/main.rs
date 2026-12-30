@@ -11,6 +11,7 @@ mod lingua;
 mod nucleo;
 mod retino;
 mod rilievo;
+mod rinnova;
 mod negozio;
 mod scaricati;
 mod tasti;
@@ -25,7 +26,7 @@ fn main() {
         Some("--help" | "-h") => return scrivi("RustyHub: one icon to run and configure Windows mods and Rust apps.\n\nUsage: rustyhub [--version | --help]\n\nWithout options it starts next to the clock."),
         _ => {}
     }
-    let _ = nucleo::avvia();
+    let _ = nucleo::avvia(std::env::args().nth(1).as_deref() == Some("--apri"));
 }
 /// Un programma con finestre non ha un terminale suo: usa quello da cui è partito, se c'è.
 fn scrivi(t: &str) {

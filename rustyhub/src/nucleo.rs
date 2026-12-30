@@ -16,6 +16,7 @@ const WM_ICONA: u32 = WM_APP + 1;
 const WM_APRI: u32 = WM_APP + 2;
 const WM_MOD: u32 = WM_APP + 3; // lparam: Box<(id, giro, Option<DaMod>)>
 const WM_FINESTRA: u32 = WM_APP + 4; // lparam: Box<Option<DaFinestra>>
+const WM_RINNOVATO: u32 = WM_APP + 5; // aggiornato da solo
 const SILENZIO: Duration = Duration::from_secs(5);
 const PARTENZA: Duration = Duration::from_secs(20);
 const TENTATIVI: u32 = 3;
@@ -51,7 +52,7 @@ impl Figlio {
 
 struct Mod { def: Definizione, figlio: Option<Figlio>, stato: StatoMod, giro: u32, cadute: u32, da: Instant, sentita: Option<Instant> }
 
-struct Hub { hwnd: HWND, job: HANDLE, dati: PathBuf, config: Config, moduli: Vec<Mod>, vive: BTreeMap<String, Viva>, finestra: Option<Figlio>, tic: Instant, pari: bool, icona: HICON }
+struct Hub { hwnd: HWND, job: HANDLE, dati: PathBuf, config: Config, moduli: Vec<Mod>, vive: BTreeMap<String, Viva>, finestra: Option<Figlio>, tic: Instant, pari: bool, icona: HICON, riavvia: Option<bool> } // da riavviare, e se riaprire la finestra
 
 fn posta<T>(h: isize, m: u32, x: T) { unsafe { let _ = PostMessageW(Some(HWND(h as _)), m, WPARAM(0), LPARAM(Box::into_raw(Box::new(x)) as isize)); } }
 
@@ -175,7 +176,7 @@ impl Hub {
 
     fn da_finestra(&mut self, x: Option<DaFinestra>) {
         match x {
-            None => { self.finestra = None; return }
+            None => { self.finestra = None; if self.riavvia.is_some() { unsafe { PostQuitMessage(0) } } return }
             Some(DaFinestra::Accendi { id, si }) => if let Some(id) = id.strip_prefix("app:") { self.vive.remove(id); self.guarda_app(); } else { // riprova dopo un blocco
                 self.config.moduli.entry(id.clone()).or_default().accesa = si;
                 if let Some(i) = self.trova(&id) && self.moduli[i].stato.fase == Fase::Bloccata { self.moduli[i].stato = StatoMod::default(); self.moduli[i].cadute = 0 }
@@ -188,6 +189,7 @@ impl Hub {
             Some(DaFinestra::Azione { id, nome }) => { if let Some(i) = self.trova(&id) && let Some(f) = &mut self.moduli[i].figlio { f.invia(&VersoMod::Azione { nome }) } return }
             Some(DaFinestra::Menu { id }) => return self.menu_di(&id),
             Some(DaFinestra::Esci) => { unsafe { PostQuitMessage(0) } return }
+            Some(DaFinestra::Riavvia) => { self.riavvia = Some(true); unsafe { PostQuitMessage(0) } return }
             Some(DaFinestra::Installa { id }) => {
                 self.nuove();
                 for m in &self.moduli {
@@ -360,6 +362,8 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsa
         WM_APRI | WM_HOTKEY => con(|a| a.apri_finestra()),
         WM_MOD => { let (id, g, x) = *Box::from_raw(l.0 as *mut (String, u32, Option<DaMod>)); con(|a| a.da_mod(&id, g, x)) }
         WM_FINESTRA => { let x = *Box::from_raw(l.0 as *mut Option<DaFinestra>); con(|a| a.da_finestra(x)) }
+        // con la finestra aperta si aspetta che venga chiusa
+        WM_RINNOVATO => con(|a| { a.riavvia = Some(false); if a.finestra.is_none() { PostQuitMessage(0) } }),
         WM_TIMER => con(|a| a.sorveglia()),
         WM_DESTROY | WM_ENDSESSION => PostQuitMessage(0),
         _ if m == RegisterWindowMessageW(w!("TaskbarCreated")) => con(|a| a.icona(NIM_ADD)), // Explorer è ripartito
@@ -368,7 +372,7 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsa
     LRESULT(0)
 } }
 
-pub fn avvia() -> Result<()> { unsafe {
+pub fn avvia(apri: bool) -> Result<()> { unsafe {
     // con RUSTYHUB_DATI è una prova, che può stare accanto a quello vero
     if std::env::var_os("RUSTYHUB_DATI").is_none() && let Ok(h) = FindWindowW(CLASSE, None) { // già acceso: si apre la sua finestra
         let mut pid = 0;
@@ -388,12 +392,17 @@ pub fn avvia() -> Result<()> { unsafe {
     let dati = dati();
     let config = Config::leggi(&dati);
     let moduli = definizione::trova(&dati).into_iter().map(Mod::nuova).collect();
-    let mut hub = Hub { hwnd, job, dati, config, moduli, vive: BTreeMap::new(), finestra: None, tic: Instant::now(), pari: false, icona: icona(GetSystemMetrics(SM_CXSMICON))? };
+    let mut hub = Hub { hwnd, job, dati, config, moduli, vive: BTreeMap::new(), finestra: None, tic: Instant::now(), pari: false, icona: icona(GetSystemMetrics(SM_CXSMICON))?, riavvia: None };
     hub.icona(NIM_ADD);
     tasti::registra(Some(hwnd), &hub.config.generali.scorciatoia);
     hub.allinea();
     hub.guarda_app();
-    if !hub.config.generali.configurato { hub.apri_finestra() }
+    if apri || !hub.config.generali.configurato { hub.apri_finestra() }
+    crate::rinnova::pulisci();
+    if hub.config.generali.da_solo {
+        let h = hwnd.0 as isize;
+        std::thread::spawn(move || if crate::rinnova::da_solo() { let _ = PostMessageW(Some(HWND(h as _)), WM_RINNOVATO, WPARAM(0), LPARAM(0)); });
+    }
     HUB.with(|a| *a.borrow_mut() = Some(hub));
     SetTimer(Some(hwnd), 1, 1000, None);
     let mut msg = MSG::default();
@@ -403,6 +412,10 @@ pub fn avvia() -> Result<()> { unsafe {
         vassoio::nostre(vec![]);
         let attese: Vec<_> = hub.moduli.iter_mut().filter_map(|m| m.figlio.take()).chain(hub.finestra.take()).map(Figlio::chiudi).collect();
         for a in attese { let _ = a.join(); }
+        if let Some(apri) = hub.riavvia {
+            let _ = DestroyWindow(hwnd); // altrimenti quello nuovo crederebbe di essere già acceso
+            if let Ok(e) = std::env::current_exe() { let _ = Command::new(e).args(apri.then_some("--apri")).spawn(); }
+        }
     }
     Ok(())
 } }

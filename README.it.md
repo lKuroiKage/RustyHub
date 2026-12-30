@@ -6,7 +6,7 @@ Un'icona sola, vicino all'orologio, per accendere, configurare e sorvegliare le 
 
 - **Store:** il catalogo di [Rustyard](https://rustyard.store) dentro l'app. Install scarica il programma dal suo autore, ne controlla l'impronta e lo installa. **Gli installatori partono in silenzio dopo un solo clic**, quando lo permettono; per i progetti nuovi o con vulnerabilità note c'è una conferma in più. L'impronta dice che il file è quello pubblicato, non che è sicuro.
 - **Mod:** programmi che cambiano Windows, ognuno in un processo a parte: se si blocca, RustyHub lo riavvia. Non ce ne sono di incluse: si aggiungono o si creano.
-- **App:** si aggiungono da un link GitHub o da un file. RustyHub controlla l'impronta del file scaricato, mostra i consumi e non aggiorna mai niente da solo.
+- **App:** si aggiungono da un link GitHub o da un file. RustyHub controlla l'impronta del file scaricato, mostra i consumi e le aggiorna solo se lo chiedi. RustyHub può anche aggiornare sé stesso: è spento finché non lo attivi.
 - **Esporta e importa:** impostazioni, mod e immagini in un file solo.
 - Italiano e inglese.
 

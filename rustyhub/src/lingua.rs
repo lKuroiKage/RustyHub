@@ -51,7 +51,7 @@ const EN: &[(&str, &str)] = &[
     ("Servono due tasti tra Ctrl, Alt e Shift, più una lettera o un numero", "Use two of Ctrl, Alt and Shift, plus a letter or number"),
     ("A cosa serve", "What it’s for"), ("Usa come mod", "Use as a mod"), ("Tienila sempre aperta", "Keep it running"), ("Parte con RustyHub e riparte se si chiude", "Starts with RustyHub and restarts if it closes"),
     ("Il suo programma non c’è più.", "Its program is missing."), ("Il suo programma non parte.", "Its program won’t start."),
-    ("Aperta", "Open"), ("Stato", "Status"), ("disponibile", "available"), ("Aggiornamenti", "Updates"), ("Nessuna novità.", "Nothing new."), ("Elimina", "Dismiss"), ("Elimina tutti", "Dismiss all"), ("Avvisa se escono aggiornamenti delle app", "Notify me about app updates"), ("Sul PC", "Local"), ("Info", "Info"), ("Totale RustyHub", "RustyHub total"), ("Copia il link", "Copy link"), ("Copiato", "Copied"),
+    ("Aperta", "Open"), ("Stato", "Status"), ("disponibile", "available"), ("Aggiornamenti", "Updates"), ("Nessuna novità.", "Nothing new."), ("Elimina", "Dismiss"), ("Elimina tutti", "Dismiss all"), ("Avvisa se escono aggiornamenti", "Tell me about updates"), ("Di RustyHub e delle app", "For RustyHub and your apps"), ("Sul PC", "Local"), ("Info", "Info"), ("Totale RustyHub", "RustyHub total"), ("Copia il link", "Copy link"), ("Copiato", "Copied"),
     ("Chiusa", "Closed"),
     ("In background", "In background"), ("Termina", "End"),
     ("Forza?", "Force?"), ("È avviata come amministratore. Quello che non hai salvato si perde", "It’s running as administrator. Anything unsaved is lost"),
@@ -66,7 +66,9 @@ const EN: &[(&str, &str)] = &[
     ("Licenza", "Licence"),
     ("Licenza sconosciuta", "Unknown licence"),
     ("Scarica di nuovo", "Download again"),
-    ("Controlla aggiornamenti", "Check for updates"),
+    ("Controlla aggiornamenti", "Check for updates"), ("Aggiorna alla", "Update to"), ("Riavvio RustyHub…", "Restarting RustyHub…"),
+    ("Aggiorna RustyHub da solo", "Update RustyHub by itself"), ("Quando parte. Scarica la versione nuova da GitHub, ne controlla l’impronta e si riavvia", "When it starts. Downloads the new version from GitHub, checks its checksum and restarts"),
+    ("Non trovo la cartella di RustyHub.", "Can’t find the RustyHub folder."), ("Non posso scrivere nella cartella di RustyHub.", "Can’t write to the RustyHub folder."), ("La versione nuova non parte su questo PC. C’è ancora quella di prima.", "The new version doesn’t start on this PC. You still have the previous one."),
     ("Pagina del progetto", "Project page"),
     ("Dove si trova", "Location"),
     ("Rimuovi", "Remove"), ("Togli da RustyHub", "Remove from RustyHub"), ("Disinstalla", "Uninstall"), ("Apre il disinstallatore dell’app", "Opens the app’s own uninstaller"),
@@ -134,7 +136,7 @@ mod prove {
             assert!(super::EN.iter().any(|x| x.0 == t) || ["RustyHub", "CPU", "GPU"].contains(&t), "manca la traduzione di {t:?}");
         }
         // gli avvisi di app e valigia sono frasi intere tra virgolette
-        for file in [include_str!("app.rs"), include_str!("valigia.rs"), include_str!("negozio.rs"), codice] {
+        for file in [include_str!("app.rs"), include_str!("rinnova.rs"), include_str!("valigia.rs"), include_str!("negozio.rs"), codice] {
             for t in file.split("#[cfg(test)]").next().unwrap().lines().filter(|r| !r.trim_start().starts_with("//")).flat_map(|r| r.split('"').skip(1).step_by(2)) {
                 if t.contains(' ') && t.ends_with(['.', '…']) && !t.contains('{') { assert!(super::EN.iter().any(|x| x.0 == t), "manca la traduzione di {t:?}") }
             }

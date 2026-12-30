@@ -34,7 +34,8 @@ pub struct Generali {
     #[serde(alias = "pixel")] pub icone: Stile,
     pub elenco: bool,
     pub scorciatoia: String, // apre RustyHub da qualsiasi programma, vuota se non c'è
-    pub aggiornamenti: bool, // dice se esce una versione nuova di un'app
+    pub aggiornamenti: bool, // dice se esce una versione nuova di RustyHub o di un'app
+    pub da_solo: bool,       // RustyHub si aggiorna da solo quando parte
     pub ignorate: BTreeMap<String, String>, // avvisi eliminati: app e versione
     pub configurato: bool, // la prima installazione è stata fatta
 }
@@ -45,7 +46,7 @@ impl Generali {
     pub fn con_palette(&self) -> bool { self.da_ricolorare() || self.sfondo.is_empty() && self.palette == PALETTE[0].1 }
 }
 impl Default for Generali {
-    fn default() -> Self { Generali { lingua: "it".into(), palette: PALETTE[0].1.map(String::from), sfondo: String::new(), ricolora: true, sfondo_pixel: false, cielo: true, icone: Stile::Cubik, elenco: false, scorciatoia: String::new(), aggiornamenti: true, ignorate: BTreeMap::new(), configurato: false } }
+    fn default() -> Self { Generali { lingua: "it".into(), palette: PALETTE[0].1.map(String::from), sfondo: String::new(), ricolora: true, sfondo_pixel: false, cielo: true, icone: Stile::Cubik, elenco: false, scorciatoia: String::new(), aggiornamenti: true, da_solo: false, ignorate: BTreeMap::new(), configurato: false } }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
@@ -135,6 +136,8 @@ pub enum DaFinestra {
     /// Apre il menu che l'app avrebbe vicino all'orologio.
     Menu { id: String },
     Esci,
+    /// I file nuovi sono al loro posto: riparte con quelli.
+    Riavvia,
     Importa { config: Config },
 }
 

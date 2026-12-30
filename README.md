@@ -6,7 +6,7 @@ One icon next to the clock to turn on, configure and watch over Windows 11 mods,
 
 - **Store:** the [Rustyard](https://rustyard.store) catalogue inside the app. Install downloads a program from its author, checks its checksum and installs it. **Installers run silently after a single click**, when they support it; new projects and those with known vulnerabilities ask for one more confirmation. The checksum shows the file is the published one, not that it is safe.
 - **Mods:** programs that change Windows, each in its own process: if one freezes, RustyHub restarts it. None are included: add them or make your own.
-- **Apps:** add them from a GitHub link or a file. RustyHub checks the downloaded file's checksum, shows resource use and never updates anything by itself.
+- **Apps:** add them from a GitHub link or a file. RustyHub checks the downloaded file's checksum, shows resource use and updates them only when you ask. RustyHub can also update itself: it’s off until you turn it on.
 - **Export and import:** settings, mods and images in a single file.
 - Italian and English.
 
