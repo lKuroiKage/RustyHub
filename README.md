@@ -2,6 +2,8 @@
 
 **A dashboard for your Rust apps and mods.** Less clutter on your desktop, everything under control from one place.
 
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/rustyhub/)
+
 ### [⬇ Download RustyHub.exe](https://github.com/lKuroiKage/RustyHub/releases/latest/download/RustyHub-x86-64.exe)
 
 One file for 64-bit Windows 11: open it and you're in. Nothing else to install.
