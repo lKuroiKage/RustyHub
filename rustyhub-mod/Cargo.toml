@@ -1,0 +1,10 @@
+[package]
+name = "rustyhub-mod"
+description = "Collegamento tra una mod e RustyHub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,3 @@
+# I programmi contengono tutto: su un Windows appena installato VCRUNTIME140.dll può mancare
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-Ctarget-feature=+crt-static"]

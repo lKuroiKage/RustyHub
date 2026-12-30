@@ -1,0 +1,44 @@
+id = "orologio"                 # minuscole, cifre e trattini; unico tra le tue mod
+nome = "Orologio grande"
+descrizione = "L'ora in un angolo dello schermo."
+versione = "0.1.0"
+programma = "orologio.exe"      # il nome del pacchetto in Cargo.toml
+icona = "icona.svg"             # svg, png, jpg, webp o bmp, meglio con sfondo trasparente
+
+[[impostazioni]]
+chiave = "secondi"
+nome = "Mostra i secondi"
+tipo = "interruttore"
+predefinito = true
+
+[[impostazioni]]
+chiave = "angolo"
+nome = "Angolo"
+tipo = "scelta"
+opzioni = ["In alto a sinistra", "In alto a destra", "In basso a sinistra", "In basso a destra"]
+predefinito = "In basso a destra"
+
+[[impostazioni]]
+chiave = "colore"
+nome = "Colore"
+tipo = "azione"
+pulsante = "Cambia colore"
+
+[[impostazioni]]
+chiave = "riavvia"              # la legge RustyHub: riaccende la mod se si blocca
+nome = "Riavvia se si blocca"
+tipo = "interruttore"
+predefinito = true
+
+[en]
+"Orologio grande" = "Big clock"
+"L'ora in un angolo dello schermo." = "The time in a corner of your screen."
+"Mostra i secondi" = "Show seconds"
+"Angolo" = "Corner"
+"In alto a sinistra" = "Top left"
+"In alto a destra" = "Top right"
+"In basso a sinistra" = "Bottom left"
+"In basso a destra" = "Bottom right"
+"Colore" = "Colour"
+"Cambia colore" = "Change colour"
+"Riavvia se si blocca" = "Restart if it freezes"

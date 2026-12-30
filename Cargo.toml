@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["rustyhub", "rustyhub-mod"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+rustyhub-mod = { path = "rustyhub-mod" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+resvg = { version = "0.45", default-features = false }
+windows = "0.62"
+windows-core = "0.62"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# Per provare in fretta: cargo build --profile prova
+[profile.prova]
+inherits = "release"
+lto = "off"
+incremental = true
+codegen-units = 32

@@ -1,0 +1,186 @@
+//! Il catalogo di Rustyard dentro RustyHub: lo scarica solo quando cambia e per ogni programma sceglie il file giusto per questo PC.
+use crate::{app::{self, Aggiunta, Esito, Proposta}, config::{AppScelta, Notizie}, scaricati};
+use rustyhub_mod::serde_json::{self, Value};
+use std::{collections::HashMap, path::{Path, PathBuf}};
+
+const INDICE: &str = "https://rustyard.store/api/v1/index.json";
+const PAGINE: &str = "https://rustyard.store/apps/";
+
+#[derive(Clone, Default, Debug)]
+pub struct Voce {
+    pub id: String, pub nome: String, pub descrizione: String, pub categoria: String, pub licenza: String, pub versione: String,
+    pub stelle: u64, pub rust: u64, pub sostituisce: Vec<String>, chiavi: String,
+    pub finestra: bool, pub nuovo: bool, pub vulnerabile: bool,
+    pub progetto: String, pub sito: String, icona: String,
+    pub setup: bool, file: String, indirizzo: String, pub peso: u64, impronta: String,
+}
+#[derive(Default)]
+pub struct Catalogo { pub voci: Vec<Voce>, ritirate: Vec<(String, String)> } // app e versione, vuota se vale per tutte
+
+/// Se non è cambiato, o se manca la rete, vale quello di prima.
+pub fn carica(dati: &Path) -> Esito<Catalogo> {
+    let d = dati.join("negozio");
+    let (indice, segno) = (d.join("indice.json"), d.join("versione.txt"));
+    let prima = std::fs::read(&indice).ok().and_then(|b| leggi(&b));
+    let etag = if prima.is_some() { std::fs::read_to_string(&segno).unwrap_or_default() } else { String::new() };
+    match app::chiedi(INDICE, 64 << 20, Some(&etag), |_| {}) {
+        Ok(Some((b, nuovo))) => {
+            let Some(c) = leggi(&b) else { return prima.ok_or("Rustyard ha dato una risposta inattesa.".into()) };
+            // prima il segno vecchio via: se la scrittura si ferma a metà si riscarica
+            let _ = std::fs::create_dir_all(&d).and_then(|_| std::fs::write(&segno, "")).and_then(|_| std::fs::write(&indice, &b)).and_then(|_| std::fs::write(&segno, nuovo));
+            Ok(c)
+        }
+        _ => prima.ok_or("Non riesco a collegarmi a Rustyard. Controlla la connessione.".into()),
+    }
+}
+/// Le versioni che Rustyard ha ritirato perché pericolose.
+pub fn ritirata(dati: &Path, pagina: &str, versione: &str) -> bool {
+    let Some(id) = pagina.strip_prefix(PAGINE).map(|x| x.trim_end_matches('/')) else { return false };
+    carica(dati).is_ok_and(|c| tolta(&c.ritirate, id, versione))
+}
+fn tolta(r: &[(String, String)], id: &str, versione: &str) -> bool { r.iter().any(|(a, v)| a == id && (v.is_empty() || v.trim_start_matches('v') == versione.trim_start_matches('v'))) }
+
+fn leggi(b: &[u8]) -> Option<Catalogo> {
+    let j: Value = serde_json::from_slice(b).ok()?;
+    let s = |v: &Value| v.as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    let nomi: HashMap<&str, &str> = j["incumbents"].as_array()?.iter().filter_map(|i| Some((i["id"].as_str()?, i["name"].as_str()?))).collect();
+    let ritirate: Vec<_> = j["blocked"].as_array().into_iter().flatten().map(|b| (s(&b["app"]), s(&b["version"]))).collect();
+    let mut voci: Vec<Voce> = j["apps"].as_array()?.iter().filter_map(|a| {
+        let (m, t) = (&a["manifest"], &a["meta"]);
+        if t["archived"] == true || !t["platforms"].as_array()?.iter().any(|p| p == "windows") { return None }
+        let (id, versione) = (s(&m["id"]), s(&t["latest_version"]));
+        if id.is_empty() || id != app::codice(&id) || tolta(&ritirate, &id, &versione) { return None }
+        let (f, setup) = file(&m["install"]["windows"], t["assets"].as_array()?)?;
+        let (indirizzo, impronta) = (s(&f["url"]), s(&f["digest"]).strip_prefix("sha256:").unwrap_or_default().to_lowercase());
+        // senza impronta non si può sapere se è quello vero
+        if !indirizzo.starts_with("https://github.com/") || impronta.len() != 64 { return None }
+        let sito = |v: &Value| Some(s(v)).filter(|u| u.starts_with("https://"));
+        let progetto = app::progetto(&s(&m["repository"]))?;
+        Some(Voce {
+            nome: s(&m["name"]), descrizione: if m["description"].is_string() { s(&m["description"]) } else { s(&t["description"]) }, categoria: s(&m["category"]), licenza: s(&t["license"]),
+            stelle: t["stars"].as_u64().unwrap_or(0), rust: t["rust_percent"].as_u64().unwrap_or(0),
+            sostituisce: m["alternatives_to"].as_array().into_iter().flatten().map(|x| { let n = x.as_str().map_or_else(|| s(if x["id"].is_string() { &x["id"] } else { &x["name"] }), String::from); nomi.get(n.as_str()).map_or(n, |n| n.to_string()) }).collect(),
+            chiavi: t["keywords"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(" ").to_lowercase(),
+            finestra: m["gui"] == true, nuovo: t["new_project"] == true, vulnerabile: t["advisories"].as_array().is_some_and(|v| !v.is_empty()),
+            sito: sito(&t["homepage"]).unwrap_or_default(), icona: sito(&m["icon"]).or(sito(&t["icon"])).unwrap_or_else(|| format!("https://github.com/{}.png?size=128", progetto.split('/').next().unwrap())),
+            progetto, setup, file: s(&f["name"]), indirizzo, peso: f["size"].as_u64().unwrap_or(0), impronta, id, versione,
+        })
+    }).collect();
+    voci.sort_by_key(|v| std::cmp::Reverse(v.stelle));
+    Some(Catalogo { voci, ritirate })
+}
+/// Quello indicato da Rustyard, altrimenti prima un installatore, poi un programma da solo. Vero se è un installatore.
+fn file<'a>(come: &Value, tutti: &'a [Value]) -> Option<(&'a Value, bool)> {
+    if let Some(m) = come["asset_pattern"].as_str() {
+        let suoi: Vec<Value> = tutti.iter().filter(|f| f["name"].as_str().is_some_and(|n| combacia(m, n))).cloned().collect();
+        let setup = matches!(come["type"].as_str(), Some("exe" | "msi" | "installer"));
+        // se sono più d'uno, quello per questo processore
+        let n = if suoi.len() == 1 { suoi.first() } else { app::scegli(&suoi, setup).or_else(|| app::scegli(&suoi, !setup)) }?["name"].as_str()?.to_string();
+        if [".exe", ".msi", ".zip"].iter().any(|e| n.to_lowercase().ends_with(e)) { return tutti.iter().find(|f| f["name"] == n.as_str()).map(|f| (f, setup)) }
+    }
+    let solo = |f: &&Value| f["name"].as_str().is_some_and(|n| { let n = n.to_lowercase(); n.ends_with(".exe") || n.contains("win") });
+    app::scegli(tutti, true).map(|f| (f, true)).or_else(|| app::scegli(tutti, false).filter(solo).map(|f| (f, false)))
+}
+/// "Alacritty-*-portable.exe": l'asterisco vale per qualsiasi testo.
+fn combacia(modello: &str, nome: &str) -> bool {
+    let (m, mut n) = (modello.to_lowercase(), nome.to_lowercase());
+    let p: Vec<&str> = m.split('*').collect();
+    if p.len() == 1 { return m == n }
+    let (Some(r), true) = (n.strip_prefix(p[0]).map(String::from), n.len() + 1 >= m.len()) else { return false };
+    n = r;
+    for x in &p[1..p.len() - 1] { let Some(i) = n.find(x) else { return false }; n = n[i + x.len()..].into(); }
+    n.ends_with(p[p.len() - 1])
+}
+
+impl Voce {
+    pub fn pagina(&self) -> String { format!("{PAGINE}{}/", self.id) }
+    /// È questa, tra le app aggiunte?
+    pub fn stessa(&self, a: &AppScelta) -> bool { a.notizie.catalogo == self.pagina() || app::suo_progetto(a).eq_ignore_ascii_case(&self.progetto) }
+    /// Quanto c'entra con le parole cercate, già in minuscolo. Zero se ne manca una.
+    pub fn punti(&self, parole: &[&str]) -> u32 {
+        let (n, d, r) = (self.nome.to_lowercase(), self.descrizione.to_lowercase(), self.sostituisce.join(" ").to_lowercase());
+        let stretto = r.replace(' ', "");
+        parole.iter().map(|w| if n.starts_with(w) { 9 } else if n.contains(w) { 7 } else if r.contains(w) || stretto.contains(w) { 6 } else if self.chiavi.contains(w) { 3 } else if d.contains(w) { 2 } else { 0 })
+            .try_fold(0, |s, p| (p > 0).then_some(s + p)).unwrap_or(0)
+    }
+    fn proposta(&self, id: &str) -> Proposta {
+        let app = AppScelta {
+            nome: self.nome.clone(), descrizione: self.descrizione.clone(), licenza: self.licenza.clone(), versione: self.versione.trim_start_matches('v').into(),
+            da: if self.setup { String::new() } else { self.progetto.clone() }, ruolo: self.sostituisce.first().cloned().unwrap_or_default(),
+            notizie: Notizie { progetto: self.progetto.clone(), sito: self.sito.clone(), catalogo: self.pagina(), origine: self.indirizzo.clone(), stelle: self.stelle, rust: self.rust },
+            ..Default::default()
+        };
+        Proposta { id: id.into(), app, file: self.file.clone(), indirizzo: self.indirizzo.clone(), peso: self.peso, impronta: self.impronta.clone(), rust: true }
+    }
+    pub fn installa(&self, dati: &Path, id: &str, fase: impl Fn(&'static str, u64), avanza: impl Fn(u64)) -> Esito<Aggiunta> {
+        let p = self.proposta(id);
+        fase("Scarico…", p.peso);
+        if self.setup { app::installa_setup(&p, fase, avanza) } else { app::installa(dati, &p, avanza) }
+    }
+    /// Solo il file, nella cartella Download, senza aprirlo.
+    pub fn salva(&self, avanza: impl Fn(u64)) -> Esito<PathBuf> {
+        let b = app::scarica_giusto(&self.proposta(&self.id), avanza)?;
+        let d = scaricati::cartella().ok_or("Non riesco a scrivere sul disco.")?;
+        let n = Path::new(&self.file).file_name().ok_or("Rustyard ha dato una risposta inattesa.")?;
+        let n = Path::new(n);
+        let (base, est) = (n.file_stem().unwrap_or_default().to_string_lossy(), n.extension().unwrap_or_default().to_string_lossy());
+        let f = std::iter::once(d.join(n)).chain((1..).map(|i| d.join(format!("{base} ({i}).{est}")))).find(|f| !f.exists()).unwrap();
+        std::fs::write(&f, b).map_err(app::disco)?;
+        // come fa un browser: così Windows sa che arriva da Internet
+        let _ = std::fs::write(format!("{}:Zone.Identifier", f.display()), format!("[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl={}\r\nHostUrl={}\r\n", self.pagina(), self.indirizzo));
+        Ok(f)
+    }
+    /// Il file dell'icona, scaricato una volta sola.
+    pub fn immagine(&self, dati: &Path) -> Option<Vec<u8>> {
+        let f = dati.join("negozio").join("icone").join(app::sha256(self.icona.as_bytes()));
+        if let Ok(b) = std::fs::read(&f) { return Some(b) }
+        let b = app::scarica(&self.icona, 8 << 20, |_| {}).ok()?;
+        let _ = std::fs::create_dir_all(f.parent()?).and_then(|_| std::fs::write(&f, &b));
+        Some(b)
+    }
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    use rustyhub_mod::serde_json::json;
+    fn voce(manifest: Value, file: &[&str]) -> Value {
+        let mut m = json!({ "id": "coso", "name": "Coso", "repository": "https://github.com/a/Coso", "gui": true, "alternatives_to": ["vscode", "Altro"] });
+        for (k, v) in manifest.as_object().unwrap() { m[k] = v.clone() }
+        let f: Vec<Value> = file.iter().map(|n| json!({ "name": n, "url": format!("https://github.com/a/Coso/{n}"), "size": 5, "digest": format!("sha256:{}", "a".repeat(64)) })).collect();
+        json!({ "manifest": m, "meta": { "platforms": ["windows"], "stars": 7, "latest_version": "v1.2", "assets": f, "advisories": [] } })
+    }
+    fn lista(app: Vec<Value>, bloccate: Value) -> Vec<Voce> { leggi(json!({ "apps": app, "blocked": bloccate, "incumbents": [{ "id": "vscode", "name": "VS Code" }] }).to_string().as_bytes()).unwrap().voci }
+    #[test]
+    fn sceglie_e_scarta() {
+        let uno = |m: Value, f: &[&str]| lista(vec![voce(m, f)], json!([])).pop().map(|v| (v.file, v.setup));
+        let x = |f: &str, s| Some((f.to_string(), s));
+        assert_eq!(uno(json!({}), &["c-arm64-setup.exe", "c-x64-setup.exe", "c-win-x64.zip"]), x("c-x64-setup.exe", true));
+        assert_eq!(uno(json!({}), &["c-win-x64.zip", "c-linux.zip"]), x("c-win-x64.zip", false));
+        assert_eq!(uno(json!({}), &["c.zip"]), None); // non dice per quale sistema
+        assert_eq!(uno(json!({ "install": { "windows": { "type": "zip", "asset_pattern": "c-*portable.zip" } } }), &["c-arm64-portable.zip", "c-x64-portable.zip", "c-setup.exe"]), x("c-x64-portable.zip", false));
+        assert_eq!(uno(json!({ "install": { "windows": { "type": "exe", "asset_pattern": "c-*-instalador.exe" } } }), &["c-1-instalador.exe"]), x("c-1-instalador.exe", true));
+        assert_eq!(uno(json!({ "install": { "windows": { "type": "exe", "asset_pattern": "Zed-*.exe" } } }), &["Zed-aarch64.exe", "Zed-x86_64.exe"]), x("Zed-x86_64.exe", true));
+        assert_eq!(uno(json!({ "id": "../x" }), &["c-setup.exe"]), None);
+        assert!(lista(vec![voce(json!({}), &["c-setup.exe"])], json!([{ "app": "coso" }])).is_empty());
+        assert!(lista(vec![voce(json!({}), &["c-setup.exe"])], json!([{ "app": "coso", "version": "1.2" }])).is_empty());
+        assert_eq!(lista(vec![voce(json!({}), &["c-setup.exe"])], json!([{ "app": "coso", "version": "1.1" }])).len(), 1);
+    }
+    #[test]
+    fn ricerca_e_modelli() {
+        let v = lista(vec![voce(json!({}), &["c-setup.exe"])], json!([])).pop().unwrap();
+        assert_eq!(v.sostituisce, ["VS Code", "Altro"]);
+        assert!(v.punti(&["vscode"]) > 0 && v.punti(&["cos"]) > v.punti(&["vscode"]) && v.punti(&["cos", "zzz"]) == 0);
+        for (m, n, si) in [("a-*.exe", "A-1.exe", true), ("a-*-x.exe", "a-x.exe", false), ("a.exe", "a.exe", true), ("a*b*c", "a1b2c", true), ("a*b*c", "a1c", false)] { assert_eq!(combacia(m, n), si, "{m} {n}") }
+    }
+    /// Il catalogo vero: cargo test -p rustyhub catalogo_vero -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn catalogo_vero() {
+        let d = std::env::temp_dir().join(format!("rustyhub-negozio-{}", std::process::id()));
+        for _ in 0..2 { let t = std::time::Instant::now(); let c = carica(&d).unwrap(); println!("{} voci, {} con finestra, {} ritirate, {:?}", c.voci.len(), c.voci.iter().filter(|v| v.finestra).count(), c.ritirate.len(), t.elapsed()); }
+        let c = carica(&d).unwrap();
+        for i in ["arke", "argus", "zed", "palisades", "metaforge", "rustdeskforge", "opentaskbar", "alacritty"] { let v = c.voci.iter().find(|v| v.id == i).unwrap(); println!("{i}: {} setup={} {}", v.file, v.setup, v.sostituisce.join(", ")); }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
