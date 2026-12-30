@@ -13,7 +13,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo test --locked --workspace
+      # gli errori si leggono nella pagina, senza aprire il registro
+      - shell: bash
+        run: |
+          cargo test --locked --workspace --no-fail-fast 2>&1 | tee prova.txt && exit
+          grep -A3 -E "panicked at|^error" prova.txt | sed "s/^/::error::/"
+          exit 1
   pubblica:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: prova

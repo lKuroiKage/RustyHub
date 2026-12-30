@@ -748,7 +748,10 @@ mod prove {
         let e = Path::new(r"C:\Windows\explorer.exe");
         assert!(icona(e).unwrap().starts_with(b"\x89PNG"));
         assert!(icona(Path::new(r"C:\niente.exe")).is_none());
-        assert!(aperti(&std::env::current_exe().unwrap().display().to_string().to_lowercase()).contains(&std::process::id()));
+        // tra i servizi (sessione 0, come su GitHub) non si deve trovare
+        let (io, mut sessione) = (std::process::id(), 0);
+        unsafe { ProcessIdToSessionId(io, &mut sessione) }.unwrap();
+        assert_eq!(aperti(&std::env::current_exe().unwrap().display().to_string().to_lowercase()).contains(&io), sessione != 0);
     }
     /// Legge GitHub davvero, senza scaricare programmi.
     #[test]
