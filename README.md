@@ -69,7 +69,7 @@ Switch between them at any time, mix the two, pick another palette or use your o
 
 ## Good to know
 
-- **Moving to another PC:** settings, mods and images go into a single file.
+- **Moving to another PC:** settings, mods, images and your apps' own settings go into a single file. When you import it, you choose what to keep, and missing apps are installed for you.
 - **Updates:** apps update only when you ask. RustyHub can update itself, but that's off until you turn it on.
 - **Languages:** English and Italian.
 - **Your data:** settings stay in `%APPDATA%\RustyHub`. No account, no telemetry: RustyHub only goes online for Rustyard, GitHub and the icons of your apps' websites.

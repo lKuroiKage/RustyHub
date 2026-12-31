@@ -46,4 +46,4 @@ jobs:
       - shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" target/RustyHub-*.zip target/RustyHub-*.exe target/RustyHub-*.sha256 target/THIRD-PARTY-LICENSES.txt --verify-tag --title "RustyHub ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" target/RustyHub-*.zip target/RustyHub-*.exe target/RustyHub-*.sha256 target/THIRD-PARTY-LICENSES.txt --verify-tag --title "RustyHub $(head -n 1 RELEASE_NOTES.md | tr -d "\r" | sed "s/^.* in //")" --notes-file RELEASE_NOTES.md --generate-notes

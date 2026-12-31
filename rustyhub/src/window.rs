@@ -1,5 +1,5 @@
 //! The window. It's a separate process: when closed it uses nothing.
-use crate::{agent, app::{self, Aggiunta, Proposta}, backup, sky::{self, Cielo}, config::*, usage::{self, Misure}, definition::{self, Campo, Definizione, Tipo}, language::{LINGUE, traduci}, pixels, icons, self_update, catalog::{self, Catalogo}, hotkeys, theme};
+use crate::{agent, app::{self, Aggiunta, Proposta}, app_data::{self, Trovate}, backup, sky::{self, Cielo}, config::*, usage::{self, Misure}, definition::{self, Campo, Definizione, Tipo}, language::{LINGUE, traduci}, pixels, icons, self_update, catalog::{self, Catalogo}, hotkeys, theme};
 use eframe::egui::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::{Foundation::HWND, Graphics::Dwm::*, System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess}, UI::WindowsAndMessaging::{HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindow}};
@@ -21,7 +21,9 @@ const PONTE: &[u8] = include_bytes!("../resources/bridge.svg");
 const VUOTA: &[u8] = include_bytes!("../resources/empty.svg");
 const SFONDO: &[u8] = include_bytes!("../resources/background.png");
 // Symbols: 2D and white
-const SIMBOLI: [(&str, &str); 10] = [
+const SIMBOLI: [(&str, &str); 12] = [
+    ("chiudi", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.500" y="3.500" width="15" height="13" rx="2.200"/><path d="M7.600 7.600l4.800 4.800M12.400 7.600l-4.800 4.800"/></svg>"##),
+    ("spegni", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="1.900" stroke-linecap="round"><path d="M10 2.500v7M6 5a6.700 6.700 0 1 0 8 0"/></svg>"##),
     ("freccia", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16.500V4M4.800 9.200L10 4l5.200 5.200"/></svg>"##),
     ("campana", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.500 14.500h13c-1.300-1.300-1.800-2.600-1.800-5.500 0-3-1.900-5.200-4.700-5.200S5.300 6 5.300 9c0 2.900-.5 4.200-1.800 5.500zM8.300 17.200h3.400"/></svg>"##),
     ("apri", r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.500 3H17v5.500M17 3l-8 8M8 4.500H4.500A1.500 1.500 0 0 0 3 6v9.500A1.500 1.500 0 0 0 4.500 17H14a1.500 1.500 0 0 0 1.500-1.500V12"/></svg>"##),
@@ -38,15 +40,17 @@ const SIMBOLI: [(&str, &str); 10] = [
 mod store;
 #[path = "setup.rs"]
 mod setup;
+#[path = "import.rs"]
+mod import;
 pub use setup::apri as installatore;
 
 #[derive(Clone, PartialEq)]
 enum Pagina { Negozio, Scheda(String), Casa, Voce(String), Aggiungi, Impostazioni, Installa }
 /// What arrives from other threads.
 enum Arrivo { Salvate(Catalogo), Negozio(Result<Catalogo, String>), Vetrina(String, Stile, usize, Vec<u8>), Salvato(Result<PathBuf, String>), Nucleo(VersoFinestra), Icona(String, Stile, Option<(usize, [Vec<u8>; 3])>), Sito(String, Option<image::RgbaImage>), Versione(String, String, Option<(String, String)>, String), Sfondo(Option<ColorImage>), File(Scelto, PathBuf),
-    Trovata(Result<Proposta, String>, Option<String>), Hub(Result<Option<Proposta>, String>, bool), Rinnovato(Result<(), String>), Avanza(u64), Fase(&'static str, u64), Aggiunta(Result<Aggiunta, String>), Esportato(Result<(), String>), Importato(Result<Config, String>), Tolta(String, bool), Disinstallata(String, Option<ComeMod>, Result<bool, String>), Strumenti(Option<Result<(), String>>, (bool, bool)), Tema(Result<theme::Letto, String>) }
+    Trovata(Result<Proposta, String>, Option<String>), Hub(Result<Option<Proposta>, String>, bool), Rinnovato(Result<(), String>), Avanza(u64), NonChiusa, Fase(&'static str, u64), Aggiunta(Result<Aggiunta, String>), Esportato(Result<(), String>, bool), Importato(Result<Config, String>), Impostazioni(Vec<Trovate>, bool), Ripristinate(Result<String, String>), Tolta(String, bool), Disinstallata(String, Option<ComeMod>, Result<bool, String>), Strumenti(Option<Result<(), String>>, (bool, bool)), Tema(Result<theme::Letto, String>) }
 #[derive(Clone)]
-enum Scelto { Sfondo, Campo(String, String), Voce(String, String), Programma, Esporta, Importa, EsportaTema }
+enum Scelto { Sfondo, Campo(String, String), Voce(String, String), Programma, Esporta(bool), Importa, EsportaTema }
 
 /// What an app's buttons do.
 #[derive(Clone, Copy, PartialEq)]
@@ -76,10 +80,13 @@ struct Finestra {
     stile: Stile, viste: BTreeMap<String, AppScelta>, mancano: BTreeSet<String>, // apps already prepared, and those to download again
     strumenti: Option<(bool, bool)>, creo: bool, premi: Option<&'static str>, // Rust and Microsoft's tools; whether to install them; waiting for a shortcut, with what was wrong
     tema: Option<(theme::Letto, TextureHandle)>, // to confirm
+    importo: Option<import::Importo>, // just read from a file, to choose from
+    esporto: Option<import::Esporto>, da_esportare: Vec<Trovate>, con_programmi: bool, // the apps' settings: to choose from, and chosen
+    fresco: import::Fresco, togli: [bool; 2], // starting over: also the settings, also the mods
     resti: Option<(String, bool)>, // app just uninstalled; whether the leftover finder is being downloaded
     niente_rimasti: Option<bool>, // Some(false) while looking for it on GitHub, Some(true) if it can't be found any more
     vetrina: store::Vetrina, chiedo_icona: mpsc::Sender<(catalog::Voce, Stile)>,
-    config: Config, stati: BTreeMap<String, StatoMod>, avvio: bool, chiedo_avvio: bool, chiedo_agente: bool, collegata: bool, // chiedo_avvio: first start, whether to start with Windows
+    config: Config, stati: BTreeMap<String, StatoMod>, avvio: bool, chiedo_avvio: bool, chiedo_agente: bool, collegata: bool, // chiedo_avvio: whether to start with Windows, never asked yet
     moduli: Vec<Definizione>, dati: PathBuf,
     pagina: Pagina, app: bool, filtro: String, scelte: Option<BTreeSet<String>>, bozze: HashMap<(String, String), String>,
     misure: Misure, storia: HashMap<String, VecDeque<f32>>, ultima: Instant,
@@ -193,15 +200,17 @@ impl Finestra {
         let config = Config::leggi(&dati);
         let mut io = Finestra {
             hub: None, cerco_hub: false, in_alto: false,
-            link: String::new(), proposta: None, lavoro: None, esito: None, conferma: None, strumenti: None, creo: false, premi: None, tema: None, resti: None, niente_rimasti: None, vetrina: Default::default(), chiedo_icona: store::icone(dati.clone(), tx.clone(), ctx.clone()), stile: Stile::Cubik, viste: BTreeMap::new(), mancano: BTreeSet::new(),
+            link: String::new(), proposta: None, lavoro: None, esito: None, conferma: None, strumenti: None, creo: false, premi: None, tema: None, importo: None, esporto: None, da_esportare: vec![], con_programmi: false, fresco: import::Fresco::No, togli: [true; 2], resti: None, niente_rimasti: None, vetrina: Default::default(), chiedo_icona: store::icone(dati.clone(), tx.clone(), ctx.clone()), stile: Stile::Cubik, viste: BTreeMap::new(), mancano: BTreeSet::new(),
             col: Colori::da(&config.generali.palette), config, stati: BTreeMap::new(), avvio: false, chiedo_avvio: false, chiedo_agente: false, collegata: false, moduli: vec![], dati,
             pagina: Pagina::Casa, app: false, filtro: String::new(), scelte: None, bozze: HashMap::new(), misure, storia: HashMap::new(), ultima: Instant::now(),
             icone: HashMap::new(), simboli, siti: HashMap::new(), nuove: HashMap::new(), chieste: HashMap::new(), foto: None, sfondo: None, sfondo_per: None, ridotta: None, calma: Default::default(), occupate: vec![], occupo: vec![], cielo: Cielo::nuovo(cc.gl.as_ref()), tempo: 40., tx, rx, sporco: false, chiudo: false, forza: None, titolo: None, hwnd,
         };
         if std::env::var_os("RUSTYHUB_TEST").is_some() && let Some(f) = std::env::var_os("RUSTYHUB_THEME") { io.leggi_tema(&ctx, f.into()) } // tests can't drag files
+        if std::env::var_os("RUSTYHUB_TEST").is_some() && std::env::var_os("RUSTYHUB_FRESH").is_some() { io.fresco = import::Fresco::Chiedo } else if std::env::var_os("RUSTYHUB_TEST").is_some() && std::env::var_os("RUSTYHUB_EXPORT").is_some() { io.cerca_impostazioni(&ctx, false) }
+        if std::env::var_os("RUSTYHUB_TEST").is_some() && let Some(f) = std::env::var_os("RUSTYHUB_IMPORT") { let d = io.dati.clone(); io.lavora(&ctx, "Importo…", 0, move |_| Arrivo::Importato(backup::importa(&d, f.as_ref()))) }
         io.tutte_le_icone(&ctx);
+        io.chiedo_avvio = !io.config.generali.avvio_chiesto;
         if !io.config.generali.configurato {
-            io.chiedo_avvio = true;
             // with no mods around there's nothing to choose: start from the apps
             if io.moduli.is_empty() { io.config.generali.configurato = true; io.sporco = true; io.app = true } else { io.pagina = Pagina::Installa }
         }
@@ -247,7 +256,7 @@ impl Finestra {
                 let (t, c, id, a, chiedi) = (self.tx.clone(), ctx.clone(), id.clone(), a.clone(), self.config.generali.aggiornamenti);
                 std::thread::spawn(move || { let (mia, nuova, serve) = app::aggiornamento(&a, chiedi); let _ = t.send(Arrivo::Versione(id, mia, nuova, serve)); c.request_repaint(); });
             }
-            self.icona_di(ctx, format!("app:{id}"), p);
+            self.icona_di(ctx, id, a);
             for h in [&a.notizie.origine, &a.notizie.catalogo].into_iter().filter_map(|u| app::host(u)).filter(|h| *h != "github.com") {
                 if self.siti.contains_key(h) { continue }
                 self.siti.insert(h.into(), None);
@@ -256,9 +265,21 @@ impl Finestra {
             }
         }
     }
-    fn icona_di(&self, ctx: &Context, id: String, p: PathBuf) {
-        let (t, c, s) = (self.tx.clone(), ctx.clone(), self.stile);
-        std::thread::spawn(move || { let r = app::icona(&p).and_then(|i| filtra(&i, s)).or_else(|| filtra(VUOTA, s)); let _ = t.send(Arrivo::Icona(id, s, r)); c.request_repaint(); });
+    /// If the program isn't on this PC: the icon that came with an imported file, or the one in the store.
+    fn icona_di(&self, ctx: &Context, k: &str, a: &AppScelta) {
+        let (t, c, s, d, k, a) = (self.tx.clone(), ctx.clone(), self.stile, self.dati.clone(), k.to_string(), a.clone());
+        std::thread::spawn(move || {
+            let p = app::programma(&d, &k, &a);
+            let r = if p.is_file() { app::icona(&p).and_then(|i| filtra(&i, s)).or_else(|| filtra(VUOTA, s)) } else {
+                std::fs::read(backup::icona(&d, &k)).ok().and_then(|i| filtra(&i, s)).or_else(|| filtra(&catalog::salvato(&d)?.voci.into_iter().find(|v| v.stessa(&a))?.immagine(&d)?, s))
+            };
+            let _ = t.send(Arrivo::Icona(format!("app:{k}"), s, r)); c.request_repaint();
+        });
+    }
+    /// The catalogue has just arrived: now their icons can be found, and which ones can be installed from there.
+    fn icone_mancanti(&mut self, ctx: &Context) {
+        if let (Some(i), Some(c)) = (&mut self.importo, &self.vetrina.catalogo) { i.nello_store(c) }
+        for (k, a) in self.config.app.iter().chain(self.importo.iter().flat_map(|i| i.app())) { if !app::programma(&self.dati, k, a).is_file() { self.icona_di(ctx, k, a) } }
     }
     fn carica_sfondo(&self, ctx: &Context) {
         let (t, c, f) = (self.tx.clone(), ctx.clone(), self.config.generali.sfondo.clone());
@@ -306,7 +327,12 @@ impl Finestra {
         let x = app::prefisso(&self.dati, &k, &a);
         match g {
             Gesto::Apri => {
-                if self.mancano.contains(&k) { return self.vai(Pagina::Voce(id.into())) }
+                if self.mancano.contains(&k) {
+                    // it had its own installer: back to where it can be taken again
+                    if a.da.is_empty() && let Some(v) = catalog::id_di(&a.notizie.catalogo) { return self.vai(Pagina::Scheda(v.into())) }
+                    if a.da.is_empty() && !a.notizie.progetto.is_empty() { let _ = std::process::Command::new("explorer.exe").arg(format!("https://github.com/{}/releases/latest", a.notizie.progetto)).spawn(); return }
+                    return self.vai(Pagina::Voce(id.into()))
+                }
                 let p = app::programma(&self.dati, &k, &a);
                 std::thread::spawn(move || app::mostra(&x, &p)); // the Windows permission prompt must not stop the window
             }
@@ -391,8 +417,8 @@ impl Finestra {
                     for p in pid { m.pid.entry(p).or_default(); }
                 }
                 Arrivo::Nucleo(VersoFinestra::Davanti) => {} // already done by whoever is listening
-                Arrivo::Salvate(c) => self.vetrina.nuovo(c),
-                Arrivo::Negozio(r) => { self.vetrina.cerco = false; match r { Ok(c) => { self.vetrina.quando = Some(Instant::now()); self.vetrina.nuovo(c) } Err(e) => self.esito = Some((true, e)) } }
+                Arrivo::Salvate(c) => { self.vetrina.nuovo(c); self.icone_mancanti(ctx) }
+                Arrivo::Negozio(r) => { self.vetrina.cerco = false; match r { Ok(c) => { self.vetrina.quando = Some(Instant::now()); self.vetrina.nuovo(c); self.icone_mancanti(ctx) } Err(e) => self.esito = Some((true, e)) } }
                 Arrivo::Vetrina(id, s, n, i) => if s == self.stile && self.vetrina.icone.contains(&id) { let x = trama(ctx, &id, n, &i); self.icone.insert(format!("rs:{id}"), [x.clone(), x.clone(), x]); },
                 Arrivo::Salvato(r) => { self.lavoro = None; self.vetrina.in_corso = None; self.esito = Some(match r { Ok(f) => (false, format!("{} {}", self.t("Salvato in Download:"), f.file_name().unwrap_or_default().to_string_lossy())), Err(e) => (true, e) }) }
                 Arrivo::Icona(id, s, Some((n, tre))) if s == self.stile => { self.icone.insert(id.clone(), tre.map(|v| trama(ctx, &id, n, &v))); }
@@ -418,18 +444,23 @@ impl Finestra {
                     self.lavora(ctx, "Preparo l’immagine…", 0, move |_| {
                         let c = Colori::da(&g.palette);
                         let vista = if g.da_ricolorare() { ricolora(&foto, c) } else { foto.clone() };
-                        Arrivo::Esportato(theme::esporta(&g, &foto, &vista, [c.scuro, c.principale, c.chiaro, c.grigio, c.fondo], &f))
+                        Arrivo::Esportato(theme::esporta(&g, &foto, &vista, [c.scuro, c.principale, c.chiaro, c.grigio, c.fondo], &f), false)
                     });
                 },
                 Arrivo::Tema(Ok(l)) => { let t = ctx.load_texture("tema", l.anteprima.clone(), TextureOptions::LINEAR); self.tema = Some((l, t)); }
                 Arrivo::Tema(Err(e)) => { self.vai(Pagina::Aggiungi); self.esito = Some((true, e)) }
                 Arrivo::File(Scelto::Programma, f) => self.dal_pc(ctx, f),
-                Arrivo::File(Scelto::Importa, f) => self.conferma = Some(f),
-                Arrivo::File(Scelto::Esporta, f) => {
-                    let (d, c) = (self.dati.clone(), self.config.clone());
-                    self.lavora(ctx, "Preparo il file…", 0, move |_| Arrivo::Esportato(backup::esporta(&d, &c, &f)));
+                Arrivo::File(Scelto::Importa, f) => { let d = self.dati.clone(); self.lavora(ctx, "Importo…", 0, move |_| Arrivo::Importato(backup::importa(&d, &f))) }
+                Arrivo::File(Scelto::Esporta(backup), f) => {
+                    if backup && f.starts_with(&self.dati) { self.esito = Some((true, "Questa cartella sta per essere svuotata: scegline una diversa.".into())); continue }
+                    let (d, c, app) = (self.dati.clone(), self.config.clone(), std::mem::take(&mut self.da_esportare));
+                    let (t, x, programmi) = (self.tx.clone(), ctx.clone(), std::mem::take(&mut self.con_programmi));
+                    self.lavora(ctx, "Preparo il file…", 0, move |avanza| Arrivo::Esportato(backup::esporta(&d, definition::accanto().as_deref(), &c, &app, |dove| {
+                        if programmi { catalog::raccogli(&d, &c.app, dove, |f, n| { let _ = t.send(Arrivo::Fase(f, n)); x.request_repaint(); }, avanza) } else { Ok(()) }
+                    }, &f), backup));
                 }
                 Arrivo::Avanza(n) => if let Some(l) = &mut self.lavoro { l.1 = n },
+                Arrivo::NonChiusa => self.esito = Some((true, "Qualche app è avviata come amministratore: chiudila tu.".into())),
                 Arrivo::Fase(t, n) => if self.lavoro.is_some() { self.lavoro = Some((t, 0, n)) },
                 Arrivo::Hub(r, detto) => { self.cerco_hub = false; match r {
                     Ok(p) => { if detto && p.is_none() { self.esito = Some((false, "Hai già l’ultima versione.".into())) } self.hub = p }
@@ -460,6 +491,7 @@ impl Finestra {
                             a = n;
                         }
                         if !app::nostra(&a) && self.config.app.get(&id).is_some_and(app::nostra) { id += "-pc" } // the one we downloaded stays
+                        if self.mancano.contains(&id) && let Some(v) = self.config.app.get(&id).filter(|v| !v.ruolo.is_empty()) { a.ruolo = v.ruolo.clone() }
                         if a.come_mod.is_none() { a.come_mod = self.config.app.get(&id).and_then(|v| v.come_mod) }
                         self.config.app.insert(id.clone(), a.clone());
                         self.viste.remove(&id); // the program may have changed even with the same data
@@ -482,10 +514,13 @@ impl Finestra {
                         self.esito = Some(match r { Err(e) => (true, e), _ => (false, "Disinstallazione annullata: l’app c’è ancora.".into()) });
                     }
                 } }
-                Arrivo::Esportato(r) => { self.lavoro = None; self.esito = Some(match r { Ok(()) => (false, "Esportato.".into()), Err(e) => (true, e) }) }
+                Arrivo::Esportato(Ok(()), true) => { self.lavoro = None; self.ricomincia() }
+                Arrivo::Esportato(r, _) => { self.lavoro = None; self.esito = Some(match r { Ok(()) => (false, "Esportato.".into()), Err(e) => (true, e) }) }
+                Arrivo::Impostazioni(t, backup) => { self.lavoro = None; self.prepara_esporto(ctx, t, backup) }
+                Arrivo::Ripristinate(r) => { self.lavoro = None; self.esito = Some(match r { Ok(t) => (false, t), Err(e) => (true, e) }) }
                 Arrivo::Importato(r) => { self.lavoro = None; match r {
                     Err(e) => self.esito = Some((true, e)),
-                    Ok(c) => { self.config = c.clone(); self.rileggi(ctx); self.guarda_app(ctx); self.carica_sfondo(ctx); invia(DaFinestra::Importa { config: c }); self.esito = Some((false, "Importato. Le mod sono spente: accendi quelle di cui ti fidi.".into())) }
+                    Ok(c) => self.prepara_importo(ctx, c),
                 } }
                 Arrivo::File(Scelto::Voce(id, chiave), f) => {
                     let Some(d) = self.moduli.iter().find(|d| d.id == id) else { continue };
@@ -603,9 +638,9 @@ impl Finestra {
             Err(e) => (true, e),
         });
     }
-    /// First start: should it open with Windows?
+    /// Should it open with Windows? Asked only once, also to those who already had their settings.
     fn domanda_avvio(&mut self, ctx: &Context) {
-        if self.avvio { self.chiedo_avvio = false; return }
+        if self.avvio { return self.avvio_chiesto() }
         let c = self.col;
         let r = Modal::new(Id::unique("avvio")).frame(Frame::new().fill(c.tessera).stroke(Stroke::new(1., c.linea)).corner_radius(16).inner_margin(24)).show(ctx, |ui| {
             ui.set_width(440.);
@@ -616,9 +651,10 @@ impl Finestra {
             ui.horizontal(|ui| if ui.add(self.primo(self.t("Sì"))).clicked() { Some(true) } else if ui.button(self.t("No")).clicked() { Some(false) } else { None }).inner
         });
         let Some(si) = r.inner.or_else(|| ctx.input(|i| i.key_pressed(Key::Escape)).then_some(false)) else { return };
-        self.chiedo_avvio = false;
+        self.avvio_chiesto();
         if si { self.avvio = true; invia(DaFinestra::Avvio { si }) }
     }
+    fn avvio_chiesto(&mut self) { self.chiedo_avvio = false; self.config.generali.avvio_chiesto = true; self.sporco = true; }
     /// The theme is shown before it's used.
     fn domanda_tema(&mut self, ctx: &Context) {
         let Some((_, foto)) = &self.tema else { return };
@@ -656,7 +692,8 @@ impl Finestra {
         if let Some((testo, n, tutto)) = self.lavoro {
             ui.ctx().request_repaint_after(Duration::from_millis(200));
             self.pannello(ui, |ui| {
-                ui.label(if tutto > 0 { format!("{} {} / {}", self.t(testo), mega(n), mega(tutto)) } else { self.t(testo).to_string() });
+                let chi = self.in_corso().map_or(String::new(), |n| format!("{n}: "));
+                ui.label(chi + &if tutto > 0 { format!("{} {} / {}", self.t(testo), mega(n), mega(tutto)) } else { self.t(testo).to_string() });
                 let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.), Sense::hover());
                 self.barra(ui, z, n, tutto);
             });
@@ -771,7 +808,7 @@ impl Finestra {
         std::thread::spawn(move || {
             let mut d = rfd::FileDialog::new();
             if !filtri.is_empty() { d = d.add_filter(filtri.join(", "), &filtri) }
-            if let Some(f) = if matches!(dove, Scelto::Esporta) { d.set_file_name("RustyHub.zip").save_file() } else if matches!(dove, Scelto::EsportaTema) { d.set_file_name("RustyHub tema.png").save_file() } else if cartella { d.pick_folder() } else { d.pick_file() } { let _ = t.send(Arrivo::File(dove, f)); c.request_repaint(); }
+            if let Some(f) = if let Scelto::Esporta(backup) = dove { d.set_file_name(if backup { "RustyHub backup.zip" } else { "RustyHub.zip" }).save_file() } else if matches!(dove, Scelto::EsportaTema) { d.set_file_name("RustyHub tema.png").save_file() } else if cartella { d.pick_folder() } else { d.pick_file() } { let _ = t.send(Arrivo::File(dove, f)); c.request_repaint(); }
         });
     }
 
@@ -885,7 +922,8 @@ impl Finestra {
     /// An app's buttons, with their widths. In tiles, where room is tight, close is an X.
     fn pulsanti(&self, ui: &Ui, id: &str, grande: bool) -> Vec<(Gesto, &str, f32)> {
         let manca = self.di_app(id).filter(|x| self.mancano.contains(x.0));
-        let mut v = vec![(Gesto::Apri, match manca { Some((_, a)) if a.da.is_empty() => self.t("Vedi"), Some(_) => self.t("Scarica"), None => self.t("Apri") })];
+        let mut v = vec![(Gesto::Apri, match manca { Some((_, a)) if a.da.is_empty() && !a.notizie.catalogo.is_empty() => self.t("Installa"), Some((_, a)) if app::suo_progetto(a).is_empty() => self.t("Vedi"), Some(_) => self.t("Scarica"), None => self.t("Apri") })];
+        if grande && manca.is_some_and(|(_, a)| app::suo_progetto(a).is_empty() && a.notizie.catalogo.is_empty()) { v.clear() } // already on its page, and nobody knows where it came from
         if !is_app(id) && self.scelte_di(id).accesa { v.push((Gesto::Chiudi, if grande { self.t("Chiudi") } else { "×" })) }
         match self.aperta(id) {
             Some((_, _, true)) => v.push((Gesto::Chiudi, if self.forzo(id) { self.t("Forza?") } else if grande { self.t("Chiudi") } else { "×" })),
@@ -1039,6 +1077,7 @@ impl Finestra {
 
     fn casa(&mut self, ui: &mut Ui) {
         let q = self.filtro.trim().to_lowercase();
+        if self.lavoro.is_some() || self.esito.is_some() { self.novita(ui) }
         if q.is_empty() { self.liste(ui, false); ui.add_space(4.); }
         let l: Vec<Definizione> = self.installate().into_iter().filter(|d| if q.is_empty() { self.tra_le_app(&d.id) == self.app } else { format!("{} {}", self.tm(d, &d.nome), self.tm(d, &d.descrizione)).to_lowercase().contains(&q) }).collect();
         if l.is_empty() {
@@ -1134,19 +1173,63 @@ impl Finestra {
         if let Some((id, g)) = gesto { self.fai(&id, g) } else if let Some((id, si)) = sw { self.accendi(&id, si) } else if let Some(id) = va { self.vai(Pagina::Voce(id)) }
     }
 
+    /// What can be closed now, among those with "Open", also in the background, or turned off, among those with a switch. Those to keep always open would start again.
+    fn tutte(&self, app: bool) -> Vec<String> {
+        self.installate().into_iter().map(|d| d.id).filter(|id| self.si_apre(id) == app && if is_app(id) { self.aperta(id).is_some() && !self.come_mod(id).is_some_and(|c| c.sempre) } else { self.scelte_di(id).accesa }).collect()
+    }
+    fn ferma_tutte(&mut self, ctx: &Context, app: bool) {
+        for id in self.tutte(app) {
+            let Some(x) = self.di_app(&id).map(|(k, a)| app::prefisso(&self.dati, k, a)) else { self.accendi(&id, false); continue };
+            let (t, c) = (self.tx.clone(), ctx.clone());
+            std::thread::spawn(move || if !app::ferma(&x) { let _ = t.send(Arrivo::NonChiusa); c.request_repaint(); });
+        }
+    }
+    /// Two small buttons at the right end of `z`: the one under the mouse widens and says what it does. Returns where they start, and the one pressed.
+    fn ferma(&self, ui: &mut Ui, z: Rect) -> (f32, Option<bool>) {
+        let (c, chi) = (self.col, Id::unique("ferma"));
+        let aperto = ui.ctx().data(|d| d.get_temp::<Option<bool>>(chi)).flatten();
+        let voci = [(false, "spegni", self.t("Spegni tutte le mod")), (true, "chiudi", self.t("Chiudi tutte le app"))];
+        // equally wide: going from one to the other, the mouse stays on it
+        let largo = voci.iter().map(|v| ui.painter().layout_no_wrap(v.2.into(), grasso(13.), c.t).size().x).fold(0., f32::max) + 40.;
+        let (mut x, mut sopra, mut fuoco, mut premuto) = (z.right() - 4., None, None, None);
+        for (app, segno, testo) in voci {
+            let l = 28. + (largo - 28.) * ui.ctx().animate_bool_with_time(chi.with(app), aperto == Some(app), 0.15);
+            let b = Rect::from_min_max(pos2(x - l, z.center().y - 14.), pos2(x, z.center().y + 14.));
+            x = b.left() - 6.;
+            let serve = !self.tutte(app).is_empty();
+            let r = ui.interact(b, chi.with((app, "b")), Sense::click());
+            r.widget_info(|| WidgetInfo::labeled(Role::Button, serve, testo));
+            if r.hovered() { sopra = Some(app) }
+            if r.has_focus() { fuoco = Some(app) }
+            let t = if serve { c.t } else { c.tenue };
+            let p = ui.painter().with_clip_rect(b.intersect(ui.clip_rect()));
+            p.rect(b, 8., c.fondo, Stroke::new(1., if r.has_focus() { c.chiaro } else if r.hovered() { c.tenue } else { c.linea }), StrokeKind::Inside);
+            p.image(self.simboli[segno].id(), Rect::from_center_size(pos2(b.left() + 14., b.center().y), vec2(16., 16.)), Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), t);
+            if l > 29. { p.text(pos2(b.left() + 30., b.center().y), Align2::LEFT_CENTER, testo, grasso(13.), t); }
+            if serve && r.on_hover_cursor(CursorIcon::PointingHand).clicked() { premuto = Some(app) }
+        }
+        let ora = sopra.or(fuoco);
+        if ora != aperto { ui.ctx().data_mut(|d| d.insert_temp(chi, ora)); ui.ctx().request_repaint() }
+        (x, premuto)
+    }
+
     /// What RustyHub uses: core, window and mods that are on. Apps are separate programs.
-    fn totale(&self, ui: &mut Ui) {
+    fn totale(&mut self, ui: &mut Ui) {
         let c = self.col;
         let m = self.misure.lock().unwrap().pid.values().flatten().fold(usage::Misura::default(), |t, m| usage::Misura { mb: t.mb + m.mb, cpu: t.cpu + m.cpu, gpu: t.gpu + m.gpu });
         let (z, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6., 36.), Sense::hover());
+        ui.painter().rect(z, 10., c.tessera, Stroke::new(1., c.linea), StrokeKind::Inside);
+        let (x, premuto) = self.ferma(ui, z);
         let p = ui.painter();
-        p.rect(z, 10., c.tessera, Stroke::new(1., c.linea), StrokeKind::Inside);
-        p.text(z.left_center() + vec2(14., 0.), Align2::LEFT_CENTER, self.t("Totale RustyHub"), grasso(13.), c.t);
-        let mut x = z.right() - 14.;
+        // in a narrow window the numbers matter more
+        let inizio = if z.width() < 560. { z.left() - 60. } else { p.text(z.left_center() + vec2(14., 0.), Align2::LEFT_CENTER, self.t("Totale RustyHub"), grasso(13.), c.t).right() };
+        let mut x = x - 8.;
         for (e, n) in [self.t("Memoria"), "CPU", "GPU"].into_iter().zip(self.scritti(m)).rev() {
+            if x - inizio < 150. { break } // a narrow window, with a button open
             x = p.text(pos2(x, z.center().y), Align2::RIGHT_CENTER, n, punti(18.), c.t).left() - 8.;
             x = p.text(pos2(x, z.center().y), Align2::RIGHT_CENTER, e, mono(12.), c.tenue).left() - 24.;
         }
+        if let Some(app) = premuto { self.ferma_tutte(ui.ctx(), app) }
     }
 
     fn voce(&mut self, ui: &mut Ui, id: &str) {
@@ -1424,10 +1507,14 @@ impl Finestra {
         self.icona(p, id, Rect::from_min_size(z.min + vec2(8., 7.), vec2(70., 70.)), si);
         p.text(z.min + vec2(94., 24.), Align2::LEFT_TOP, nome, grasso(14.), c.t);
         p.galley(z.min + vec2(94., 44.), p.layout_job(una_riga(nota, mono(13.), c.tenue, z.width() - 150.)), c.tenue);
-        let q = Rect::from_center_size(pos2(z.right() - 28., z.center().y), vec2(20., 20.));
+        self.spunta(p, pos2(z.right() - 28., z.center().y), si, attiva);
+        if attiva { r.on_hover_cursor(CursorIcon::PointingHand) } else { r }
+    }
+    fn spunta(&self, p: &Painter, o: Pos2, si: bool, attiva: bool) {
+        let c = self.col;
+        let q = Rect::from_center_size(o, vec2(20., 20.));
         p.rect(q, 4., if si { if attiva { c.principale } else { c.grigio } } else { c.fondo }, Stroke::new(1., if si && attiva { c.principale } else { c.grigio }), StrokeKind::Inside);
         if si { p.line(vec![q.min + vec2(5., 10.), q.min + vec2(9., 14.), q.min + vec2(15., 6.)], Stroke::new(2., Color32::WHITE)); }
-        if attiva { r.on_hover_cursor(CursorIcon::PointingHand) } else { r }
     }
 
     fn aggiungi(&mut self, ui: &mut Ui) {
@@ -1590,14 +1677,16 @@ impl Finestra {
             });
             self.riga(ui, false, self.t("Esporta il tema"), self.t("Sfondo, colori e stile delle icone in una sola immagine, da condividere"), |ui| if ui.add_enabled(self.lavoro.is_none() && self.foto.is_some(), Button::new(self.t("Esporta"))).clicked() { self.scegli_file(ui.ctx(), Scelto::EsportaTema, false, &["png".into()]) });
         });
-        let conferma = self.conferma.clone();
-        let mut via = None;
+        let (mut esporta, mut fresco) = (false, self.fresco);
         self.pannello(ui, |ui| {
             self.capitolo(ui, self.t("Porta tutto su un altro PC"));
-            self.riga(ui, true, self.t("Esporta"), self.t("Impostazioni, mod aggiunte, immagini e video scelti in un solo file. Le app si riscaricano"), |ui| if ui.add_enabled(self.lavoro.is_none(), Button::new(self.t("Esporta"))).clicked() { self.scegli_file(ui.ctx(), Scelto::Esporta, false, &["zip".into()]) });
-            self.riga(ui, false, self.t("Importa"), self.t("Sostituisce le impostazioni di adesso. Usa solo file tuoi: contengono anche programmi"), |ui| match &conferma {
-                Some(f) => { if ui.add(self.primo(self.t("Sostituisci"))).clicked() { via = Some(Some(f.clone())) } if ui.button(self.t("Annulla")).clicked() { via = Some(None) } }
-                None => if ui.add_enabled(self.lavoro.is_none(), Button::new(self.t("Importa"))).clicked() { self.scegli_file(ui.ctx(), Scelto::Importa, false, &["zip".into()]) },
+            self.riga(ui, true, self.t("Esporta"), self.t("Impostazioni di RustyHub e delle app, mod, immagini e video in un solo file. Le app si riscaricano"), |ui| if ui.add_enabled(self.lavoro.is_none(), Button::new(self.t("Esporta"))).clicked() { esporta = true });
+            self.riga(ui, false, self.t("Importa"), self.t("Scegli tu cosa prendere: quello che hai già resta. Usa solo file tuoi: contengono anche programmi"), |ui| if ui.add_enabled(self.lavoro.is_none(), Button::new(self.t("Importa"))).clicked() { self.scegli_file(ui.ctx(), Scelto::Importa, false, &["zip".into()]) });
+            self.riga(ui, false, self.t("Fresh Start"), self.t("Svuota l’elenco delle app e, se vuoi, toglie anche impostazioni e mod. I programmi installati restano"), |ui| if fresco == import::Fresco::No {
+                if ui.add_enabled(self.lavoro.is_none() && !self.chiudo, Button::new(self.t("Fresh Start"))).clicked() { fresco = import::Fresco::Confermi }
+            } else {
+                if ui.button(RichText::new(self.t("Ricomincia da zero")).color(ERRORE)).clicked() { fresco = import::Fresco::Chiedo }
+                if ui.button(self.t("Annulla")).clicked() { fresco = import::Fresco::No }
             });
         });
         if !self.in_alto { self.novita(ui) }
@@ -1606,7 +1695,8 @@ impl Finestra {
             self.riga(ui, true, &format!("{} {}", self.t("Versione"), env!("CARGO_PKG_VERSION")), self.t("Non affiliato alla Rust Foundation"), |_| {});
             self.riga(ui, false, self.t("Chiudi RustyHub"), self.t("Spegne tutte le mod. Funziona anche se qualcosa si è bloccato"), |ui| if ui.add_enabled(!self.chiudo, Button::new(RichText::new(if self.chiudo { self.t("Chiudo…") } else { self.t("Chiudi RustyHub") }).color(ERRORE))).clicked() { chiudi = true });
         });
-        match via { Some(Some(f)) => { let d = self.dati.clone(); self.lavora(ui.ctx(), "Importo…", 0, move |_| Arrivo::Importato(backup::importa(&d, &f))) } Some(None) => self.conferma = None, None => {} }
+        if esporta { self.cerca_impostazioni(ui.ctx(), false) }
+        if fresco != self.fresco { self.fresco = fresco; self.togli = [true; 2]; self.esito = None }
         if g != self.config.generali {
             let cambia = g.aggiornamenti != self.config.generali.aggiornamenti;
             self.config.generali = g; self.sporco = true;
@@ -1648,7 +1738,7 @@ impl eframe::App for Finestra {
             if casa { ui.add_space(4.); self.totale(ui) }
         });
         if self.occupo != self.occupate { self.occupate = self.occupo.clone(); ctx.request_repaint() }
-        if self.tema.is_some() { self.domanda_tema(&ctx) } else if matches!(self.resti, Some((_, false))) { self.domanda_resti(&ctx) } else if self.chiedo_avvio && self.collegata && self.config.generali.configurato { self.domanda_avvio(&ctx) } else if self.chiedo_agente { self.domanda_agente(&ctx) } else { self.domanda_negozio(&ctx) }
+        if self.importo.is_some() { self.domanda_importo(&ctx) } else if self.esporto.is_some() { self.domanda_esporto(&ctx) } else if self.fresco == import::Fresco::Chiedo { self.domanda_fresco(&ctx) } else if self.tema.is_some() { self.domanda_tema(&ctx) } else if matches!(self.resti, Some((_, false))) { self.domanda_resti(&ctx) } else if self.chiedo_avvio && self.collegata && self.config.generali.configurato { self.domanda_avvio(&ctx) } else if self.chiedo_agente { self.domanda_agente(&ctx) } else { self.domanda_negozio(&ctx) }
         self.prossima(&ctx);
         // While a colour is being dragged, don't save at every step
         if self.sporco && !ctx.input(|i| i.pointer.any_down()) { self.sporco = false; invia(DaFinestra::Generali { generali: self.config.generali.clone() }) }

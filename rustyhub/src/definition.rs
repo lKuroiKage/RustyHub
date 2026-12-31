@@ -94,10 +94,11 @@ impl Definizione {
 }
 
 /// Mods included next to the program and mods added by the user. If two have the same id the first one wins.
+/// The mods that come in the same folder as the program.
+pub fn accanto() -> Option<PathBuf> { std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("mod"))) }
 pub fn trova(dati: &Path) -> Vec<Definizione> {
-    let accanto = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("mod")));
     let mut trovate: Vec<Definizione> = vec![];
-    for base in accanto.into_iter().chain([dati.join("mod")]) {
+    for base in accanto().into_iter().chain([dati.join("mod")]) {
         let mut c: Vec<_> = std::fs::read_dir(base).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.join("mod.toml").is_file()).collect();
         c.sort();
         for p in c { if let Ok(d) = Definizione::leggi(&p) && trovate.iter().all(|x| x.id != d.id) { trovate.push(d) } }

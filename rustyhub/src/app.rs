@@ -245,11 +245,16 @@ pub fn sha256(d: &[u8]) -> String { unsafe {
     h.iter().map(|b| format!("{b:02x}")).collect()
 } }
 
+/// The programs of an imported file, still to be installed. Their checksum is their name.
+pub fn scorta(dati: &Path, impronta: &str) -> PathBuf { dati.join("programmi").join(impronta) }
 pub fn scarica_giusto(p: &Proposta, avanza: impl Fn(u64)) -> Esito<Vec<u8>> {
     // without a checksum there's no telling whether it's the real one
     if p.impronta.is_empty() { return Err("Nessuna impronta pubblicata: non posso controllare che il file sia integro.".into()) }
+    let giusto = |b: &[u8]| b.len() as u64 == p.peso && sha256(b) == p.impronta;
+    // it may have come with an imported file
+    if let Ok(b) = std::fs::read(scorta(&crate::config::dati(), &p.impronta)) && giusto(&b) { avanza(p.peso); return Ok(b) }
     let b = scarica(&p.indirizzo, MASSIMO, avanza)?;
-    if b.len() as u64 != p.peso || sha256(&b) != p.impronta { return Err("Il file scaricato non corrisponde a quello pubblicato. Non l’ho installato.".into()) }
+    if !giusto(&b) { return Err("Il file scaricato non corrisponde a quello pubblicato. Non l’ho installato.".into()) }
     Ok(b)
 }
 /// The project to get new versions from, empty if unknown.
@@ -527,6 +532,27 @@ pub fn mostra(prefisso: &str, p: &Path) { unsafe {
 } }
 /// Ends an app left in the background. Processes are read again now: an old number may have passed to another program.
 pub fn termina(prefisso: &str) { for p in aperti(prefisso) { unsafe { if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, p) { let _ = TerminateProcess(h, 0); let _ = CloseHandle(h); } } } }
+/// Closes it for good: first like the X, then it ends what stays in the background. If a window remains it's probably asking to save, and it's left alone.
+/// False if Windows doesn't allow it.
+pub fn ferma(prefisso: &str) -> bool {
+    let attesa = std::time::Duration::from_millis(150);
+    let pid = aperti(prefisso);
+    if in_vista(&pid) {
+        if !chiudi(&pid) { return false }
+        // without windows it may still be saving: a couple of seconds to finish by itself
+        let mut nascosta = 0;
+        for _ in 0..40 {
+            std::thread::sleep(attesa);
+            let pid = aperti(prefisso);
+            if pid.is_empty() { return true }
+            nascosta = if in_vista(&pid) { 0 } else { nascosta + 1 };
+            if nascosta > 13 { break }
+        }
+        if nascosta <= 13 { return true }
+    }
+    termina(prefisso);
+    (0..10).any(|_| aperti(prefisso).is_empty() || { std::thread::sleep(attesa); false })
+}
 /// Puts the app's folder in the Recycle Bin.
 pub fn cestina(dati: &Path, id: &str) -> bool { nel_cestino(&dati.join("app").join(id)) }
 pub fn nel_cestino(d: &Path) -> bool { unsafe {

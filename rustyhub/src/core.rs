@@ -54,7 +54,7 @@ impl Figlio {
 
 struct Mod { def: Definizione, figlio: Option<Figlio>, stato: StatoMod, giro: u32, cadute: u32, da: Instant, sentita: Option<Instant> }
 
-struct Hub { hwnd: HWND, job: HANDLE, dati: PathBuf, config: Config, moduli: Vec<Mod>, vive: BTreeMap<String, Viva>, finestra: Option<Figlio>, tic: Instant, pari: bool, icona: HICON, riavvia: Option<bool> } // to be restarted, and whether to reopen the window
+struct Hub { hwnd: HWND, job: HANDLE, dati: PathBuf, config: Config, moduli: Vec<Mod>, vive: BTreeMap<String, Viva>, finestra: Option<Figlio>, tic: Instant, pari: bool, icona: HICON, riavvia: Option<bool>, da_zero: Option<(bool, bool)> } // to be restarted, and whether to reopen the window; starting over, whether settings and mods go too
 
 fn posta<T>(h: isize, m: u32, x: T) { unsafe { let _ = PostMessageW(Some(HWND(h as _)), m, WPARAM(0), LPARAM(Box::into_raw(Box::new(x)) as isize)); } }
 
@@ -192,6 +192,7 @@ impl Hub {
             Some(DaFinestra::Menu { id }) => return self.menu_di(&id),
             Some(DaFinestra::Esci) => { unsafe { PostQuitMessage(0) } return }
             Some(DaFinestra::Riavvia) => { self.riavvia = Some(true); unsafe { PostQuitMessage(0) } return }
+            Some(DaFinestra::Ricomincia { impostazioni, moduli }) => { (self.riavvia, self.da_zero) = (Some(true), Some((impostazioni, moduli))); unsafe { PostQuitMessage(0) } return }
             Some(DaFinestra::Installa { id }) => {
                 self.nuove();
                 for m in &self.moduli {
@@ -404,7 +405,7 @@ pub fn avvia(apri: bool) -> Result<()> { unsafe {
     let dati = dati();
     let config = Config::leggi(&dati);
     let moduli = definition::trova(&dati).into_iter().map(Mod::nuova).collect();
-    let mut hub = Hub { hwnd, job, dati, config, moduli, vive: BTreeMap::new(), finestra: None, tic: Instant::now(), pari: false, icona: icona(GetSystemMetrics(SM_CXSMICON))?, riavvia: None };
+    let mut hub = Hub { hwnd, job, dati, config, moduli, vive: BTreeMap::new(), finestra: None, tic: Instant::now(), pari: false, icona: icona(GetSystemMetrics(SM_CXSMICON))?, riavvia: None, da_zero: None };
     hub.icona(NIM_ADD);
     hotkeys::registra(Some(hwnd), &hub.config.generali.scorciatoia);
     hub.allinea();
@@ -425,6 +426,11 @@ pub fn avvia(apri: bool) -> Result<()> { unsafe {
         tray::nostre(vec![]);
         let attese: Vec<_> = hub.moduli.iter_mut().filter_map(|m| m.figlio.take()).chain(hub.finestra.take()).map(Figlio::chiudi).collect();
         for a in attese { let _ = a.join(); }
+        // mods and window are closed: nobody is using those files any more
+        if let Some((impostazioni, moduli)) = hub.da_zero {
+            if crate::backup::svuota(&hub.dati, &hub.config, impostazioni, moduli) { if impostazioni && std::env::var_os("RUSTYHUB_DATA").is_none() { avvio_con_windows(Some(false)); } }
+            else { crate::install::messaggio(crate::language::traduci(&hub.config.generali.lingua, "Un file è in uso: non ho tolto niente. Chiudi le app e riprova."), MB_ICONERROR); }
+        }
         if let Some(apri) = hub.riavvia {
             let _ = DestroyWindow(hwnd); // otherwise the new one would think it's already running
             if let Ok(e) = std::env::current_exe() { let _ = Command::new(e).args(apri.then_some("--apri")).spawn(); }

@@ -1,7 +1,7 @@
 //! The Rustyard catalogue inside RustyHub: downloaded only when it changes, and for each program it picks the right file for this PC.
 use crate::{app::{self, Aggiunta, Esito, Proposta}, config::{AppScelta, Notizie}, downloads};
 use rustyhub_mod::serde_json::{self, Value};
-use std::{collections::HashMap, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}};
 
 const INDICE: &str = "https://rustyard.store/api/v1/index.json";
 const PAGINE: &str = "https://rustyard.store/apps/";
@@ -35,9 +35,33 @@ pub fn carica(dati: &Path) -> Esito<Catalogo> {
         _ => prima.ok_or("Non riesco a collegarmi a Rustyard. Controlla la connessione.".into()),
     }
 }
+impl Catalogo {
+    /// The added apps that the store has, with their entry.
+    pub fn loro<'a>(&'a self, app: &'a BTreeMap<String, AppScelta>) -> impl Iterator<Item = (&'a String, &'a Voce)> { app.iter().filter_map(|(k, a)| Some((k, self.voci.iter().find(|v| v.stessa(a) && !v.siamo_noi())?))) }
+}
+/// Downloads the programs of the added apps into `dove`, one folder each, together with the catalogue: to install them without the Internet.
+pub fn raccogli(dati: &Path, app: &BTreeMap<String, AppScelta>, dove: &Path, fase: impl Fn(&'static str, u64), avanza: impl Fn(u64)) -> Esito<()> {
+    let c = carica(dati)?;
+    for (k, v) in c.loro(app) {
+        fase("Scarico i programmi…", v.peso);
+        let b = app::scarica_giusto(&v.proposta(k), &avanza)?;
+        std::fs::create_dir_all(dove.join(k)).and_then(|_| std::fs::write(dove.join(k).join(&v.impronta), b)).map_err(app::disco)?;
+    }
+    std::fs::create_dir_all(dove).and_then(|_| std::fs::copy(dati.join("negozio").join("indice.json"), dove.join("indice.json"))).map_err(app::disco)?;
+    fase("Preparo il file…", 0);
+    Ok(())
+}
+/// The catalogue of an imported file, the one its programs match. Online the current one is downloaded right after.
+pub fn accogli(dati: &Path, indice: &Path) {
+    let mio = dati.join("negozio").join("indice.json");
+    if std::fs::read(indice).ok().and_then(|b| leggi(&b)).is_none() { return }
+    let _ = std::fs::create_dir_all(mio.parent().unwrap()).and_then(|_| std::fs::write(mio.with_file_name("versione.txt"), "")).and_then(|_| std::fs::copy(indice, mio).map(|_| ()));
+}
+/// The id of a page of the catalogue.
+pub fn id_di(pagina: &str) -> Option<&str> { pagina.strip_prefix(PAGINE).map(|x| x.trim_end_matches('/')).filter(|x| !x.is_empty()) }
 /// The versions Rustyard withdrew because they're dangerous.
 pub fn ritirata(dati: &Path, pagina: &str, versione: &str) -> bool {
-    let Some(id) = pagina.strip_prefix(PAGINE).map(|x| x.trim_end_matches('/')) else { return false };
+    let Some(id) = id_di(pagina) else { return false };
     carica(dati).is_ok_and(|c| tolta(&c.ritirate, id, versione))
 }
 fn tolta(r: &[(String, String)], id: &str, versione: &str) -> bool { r.iter().any(|(a, v)| a == id && (v.is_empty() || v.trim_start_matches('v') == versione.trim_start_matches('v'))) }
@@ -119,7 +143,9 @@ impl Voce {
     pub fn installa(&self, dati: &Path, id: &str, fase: impl Fn(&'static str, u64), avanza: impl Fn(u64)) -> Esito<Aggiunta> {
         let p = self.proposta(id);
         fase("Scarico…", p.peso);
-        if self.setup { app::installa_setup(&p, fase, avanza) } else { app::installa(dati, &p, avanza) }
+        let r = if self.setup { app::installa_setup(&p, fase, avanza) } else { app::installa(dati, &p, avanza) };
+        if r.is_ok() { let _ = std::fs::remove_file(app::scorta(dati, &self.impronta)); }
+        r
     }
     /// Just the file, in the Downloads folder, without opening it.
     pub fn salva(&self, avanza: impl Fn(u64)) -> Esito<PathBuf> {

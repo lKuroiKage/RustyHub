@@ -11,6 +11,10 @@ const EN: &[(&str, &str)] = &[
     ("Accende, spegne e sorveglia tutto il resto.", "Starts, stops and watches everything else."), ("Ponte Obsidian", "Obsidian bridge"), ("Fa parlare il Blocco timer con il tuo vault.", "Lets the Timer block talk to your vault."),
     ("Sì", "Yes"), ("Vuoi far avviare RustyHub con Windows?", "Do you want RustyHub to start with Windows?"), ("Resta accanto all’orologio. Puoi cambiare idea dalle impostazioni.", "It stays next to the clock. You can change your mind in Settings."), ("Visita lo store", "Visit the store"),
     ("Le tue app e mod in Rust, in un posto solo.", "Your Rust apps and mods, in one place."), ("Si installa solo per te, senza permessi di amministratore, in:", "It installs just for you, without administrator rights, in:"),
+    ("Cosa vuoi importare?", "What do you want to import?"), ("Quello che hai già resta. Le app che mancano si installano una alla volta.", "What you already have stays. Missing apps are installed one at a time."),
+    ("Impostazioni di RustyHub", "RustyHub’s settings"), ("Lingua, tema e scorciatoia, al posto di quelle di adesso", "Language, theme and shortcut, instead of the current ones"),
+    ("Accendi subito le mod scelte", "Turn on the chosen mods now"), ("Sono programmi veri: fallo solo se il file è tuo", "They are real programs: do it only if the file is yours"), ("Continua", "Continue"), ("Importato.", "Imported."),
+    ("Mod: nel file ci sono solo le impostazioni", "Mod: the file only has its settings"), ("App: è già sul PC", "App: already on this PC"), ("App: si installa dallo store", "App: will be installed from the store"), ("App: va scaricata dalla sua pagina", "App: to download from its page"),
     ("Chiedi al tuo agente", "Ask your agent"), ("Vuoi scaricare la guida per il tuo agente?", "Download the guide for your agent?"),
     ("Un file solo con tutto quello che serve per creare una mod. Dallo a Claude Code, Codex, Gemini CLI, Cursor o simili e descrivi la mod che vuoi.", "A single file with everything needed to make a mod. Give it to Claude Code, Codex, Gemini CLI, Cursor or similar and describe the mod you want."),
     ("Leggi il codice prima di accendere la mod: può fare tutto ciò che puoi fare tu.", "Read the code before you turn the mod on: it can do anything you can do."),
@@ -93,9 +97,19 @@ const EN: &[(&str, &str)] = &[
     ("Porta tutto su un altro PC", "Move everything to another PC"),
     ("Esporta", "Export"),
     ("Importa", "Import"),
-    ("Sostituisci", "Replace"),
-    ("Impostazioni, mod aggiunte, immagini e video scelti in un solo file. Le app si riscaricano", "Settings, added mods, chosen images and videos in one file. Apps are downloaded again"),
-    ("Sostituisce le impostazioni di adesso. Usa solo file tuoi: contengono anche programmi", "Replaces your current settings. Only use your own files: they contain programs too"),
+    ("Impostazioni di RustyHub e delle app, mod, immagini e video in un solo file. Le app si riscaricano", "RustyHub’s and the apps’ settings, mods, images and videos in one file. Apps are downloaded again"),
+    ("Seleziona tutto", "Select all"), ("Deseleziona tutto", "Clear all"),
+    ("Chiudi tutte le app", "Close all apps"), ("Spegni tutte le mod", "Turn off all mods"), ("Qualche app è avviata come amministratore: chiudila tu.", "Some app is running as administrator: close it yourself."),
+    ("Anche i programmi", "The programs too"), ("Per installarli senza internet. Ora li riscarica dallo store", "To install them without the Internet. It downloads them again now from the store"), ("Scarico i programmi…", "Downloading the programs…"), ("App: il programma è nel file", "App: the program is in the file"),
+    ("Nessuna impostazione trovata", "No settings found"), ("Fresh Start", "Fresh Start"), ("Svuota l’elenco delle app e, se vuoi, toglie anche impostazioni e mod. I programmi installati restano", "Empties the list of apps and, if you want, removes settings and mods too. Installed programs stay"),
+    ("Ricomincia da zero", "Start over"), ("Cosa vuoi togliere?", "What do you want to remove?"), ("L’elenco delle app si svuota sempre. I programmi installati restano.", "The list of apps is always emptied. Installed programs stay."),
+    ("Anche le impostazioni di RustyHub", "RustyHub’s settings too"), ("Lingua, tema, scorciatoia, avvio con Windows", "Language, theme, shortcut, start with Windows"), ("Anche le tue mod", "Your mods too"), ("Con le loro impostazioni", "With their settings"),
+    ("Il backup salva tutto in un file, da importare se cambi idea. Senza, quello che togli resta nel Cestino.", "The backup saves everything in one file, to import if you change your mind. Without it, what you remove stays in the Recycle Bin."),
+    ("Esporta e ricomincia", "Export and start over"), ("Senza backup", "Without a backup"), ("Questa cartella sta per essere svuotata: scegline una diversa.", "This folder is about to be emptied: choose a different one."), ("Un file è in uso: non ho tolto niente. Chiudi le app e riprova.", "A file is in use: nothing was removed. Close the apps and try again."),
+    ("Cerco le impostazioni delle app…", "Looking for the apps’ settings…"), ("Di quali app vuoi anche le impostazioni?", "Which apps’ settings do you want too?"), ("Possono contenere i tuoi accessi: non dare questo file ad altri.", "They may contain your sign-ins: don’t give this file to others."),
+    ("Le impostazioni delle app prendono il posto di quelle che ci sono.", "The apps’ settings replace the ones already there."), ("Rimetto le impostazioni delle app…", "Restoring the apps’ settings…"),
+    ("Un’app è aperta e blocca un file. Chiudila e riprova.", "An app is open and is blocking a file. Close it and try again."), ("Importato, ma mancano le impostazioni di qualche app aperta. Chiudi le app e importa di nuovo.", "Imported, but the settings of some open apps are missing. Close the apps and import again."),
+    ("Scegli tu cosa prendere: quello che hai già resta. Usa solo file tuoi: contengono anche programmi", "You choose what to take: what you already have stays. Only use your own files: they contain programs too"),
     ("Hai già l’ultima versione.", "You already have the latest version."),
     ("Non riesco a spostarla nel cestino.", "Couldn’t move it to the Recycle Bin."),
     ("Esportato.", "Exported."),
@@ -137,13 +151,13 @@ mod prove {
     /// Every text passed to t("…") in the window must have a translation.
     #[test]
     fn niente_testi_dimenticati() {
-        let codice = concat!(include_str!("store.rs"), include_str!("setup.rs"), include_str!("window.rs"));
+        let codice = concat!(include_str!("store.rs"), include_str!("setup.rs"), include_str!("import.rs"), include_str!("window.rs"));
         for p in codice.split(".t(\"").skip(1) {
             let t = p.split('"').next().unwrap();
             assert!(super::EN.iter().any(|x| x.0 == t) || ["RustyHub", "CPU", "GPU"].contains(&t), "manca la traduzione di {t:?}");
         }
         // the notices of app and backup are whole sentences in quotes
-        for file in [include_str!("app.rs"), include_str!("install.rs"), include_str!("self_update.rs"), include_str!("backup.rs"), include_str!("catalog.rs"), codice] {
+        for file in [include_str!("app.rs"), include_str!("install.rs"), include_str!("self_update.rs"), include_str!("backup.rs"), include_str!("app_data.rs"), include_str!("catalog.rs"), codice] {
             for t in file.split("#[cfg(test)]").next().unwrap().lines().filter(|r| !r.trim_start().starts_with("//")).flat_map(|r| r.split('"').skip(1).step_by(2)) {
                 if t.contains(' ') && t.ends_with(['.', '…']) && !t.contains('{') { assert!(super::EN.iter().any(|x| x.0 == t), "manca la traduzione di {t:?}") }
             }

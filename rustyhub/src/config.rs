@@ -38,6 +38,7 @@ pub struct Generali {
     pub da_solo: bool,       // RustyHub updates itself when it starts
     pub ignorate: BTreeMap<String, String>, // dismissed notices: app and version
     pub configurato: bool, // the first setup is done
+    pub avvio_chiesto: bool, // already asked whether to start with Windows
 }
 impl Generali {
     /// The background needs the palette's colours: with Rust, RustyHub's already has them.
@@ -46,7 +47,7 @@ impl Generali {
     pub fn con_palette(&self) -> bool { self.da_ricolorare() || self.sfondo.is_empty() && self.palette == PALETTE[0].1 }
 }
 impl Default for Generali {
-    fn default() -> Self { Generali { lingua: "it".into(), palette: PALETTE[0].1.map(String::from), sfondo: String::new(), ricolora: true, sfondo_pixel: false, cielo: true, icone: Stile::Cubik, elenco: false, scorciatoia: String::new(), aggiornamenti: true, da_solo: false, ignorate: BTreeMap::new(), configurato: false } }
+    fn default() -> Self { Generali { lingua: "it".into(), palette: PALETTE[0].1.map(String::from), sfondo: String::new(), ricolora: true, sfondo_pixel: false, cielo: true, icone: Stile::Cubik, elenco: false, scorciatoia: String::new(), aggiornamenti: true, da_solo: false, ignorate: BTreeMap::new(), configurato: false, avvio_chiesto: false } }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
@@ -138,6 +139,8 @@ pub enum DaFinestra {
     Esci,
     /// The new files are in place: restart with those.
     Riavvia,
+    /// What RustyHub saved goes to the Recycle Bin, and it starts again. Its own settings and the mods only if asked.
+    Ricomincia { impostazioni: bool, moduli: bool },
     Importa { config: Config },
 }
 

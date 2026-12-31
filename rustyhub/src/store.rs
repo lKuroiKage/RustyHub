@@ -10,6 +10,7 @@ fn chiave(id: &str) -> String { format!("rs:{id}") }
 pub struct Vetrina {
     pub catalogo: Option<Catalogo>, pub cerco: bool, pub quando: Option<Instant>,
     reparto: &'static str, terminale: bool, trovate: Option<((String, &'static str, bool), Vec<usize>)>,
+    importate: VecDeque<String>, // from an imported file, waiting for the catalogue
     pub coda: VecDeque<String>, pub in_corso: Option<String>, pub confermo: Option<String>, // to install; the current one; the one waiting for confirmation
     pub icone: BTreeSet<String>, // already requested
 }
@@ -43,7 +44,7 @@ impl Finestra {
         self.vetrina.reparto = "";
         self.carica_negozio(ctx);
     }
-    fn carica_negozio(&mut self, ctx: &Context) {
+    pub fn carica_negozio(&mut self, ctx: &Context) {
         if self.vetrina.cerco || self.vetrina.quando.is_some_and(|q| q.elapsed() < Duration::from_secs(3600)) { return }
         self.vetrina.cerco = true;
         let (t, c, d, vuoto) = (self.tx.clone(), ctx.clone(), self.dati.clone(), self.vetrina.catalogo.is_none());
@@ -61,17 +62,26 @@ impl Finestra {
     pub fn prossima(&mut self, ctx: &Context) {
         // while checking, the saved catalogue may still list a version Rustyard withdrew
         if self.lavoro.is_some() || self.vetrina.cerco { return }
+        // new or vulnerable ones are asked about, as in the store
+        if self.vetrina.confermo.is_none() && let Some(id) = self.vetrina.importate.pop_front() && let Some(v) = self.vetrina.catalogo.as_ref().and_then(|c| c.voci.iter().find(|v| v.id == id)) { if v.nuovo || v.vulnerabile { self.vetrina.confermo = Some(id) } else { self.vetrina.coda.push_back(id) } }
         let Some(id) = self.vetrina.coda.pop_front() else { return };
         let Some(v) = self.vetrina.catalogo.as_ref().and_then(|c| c.voci.iter().find(|v| v.id == id)).cloned() else { return };
         // earlier errors stay there to be read
         let prima = self.esito.take().filter(|e| e.0);
-        let mut k = id.clone();
-        while self.config.app.contains_key(&k) { k += "-rs" }
+        // an app that is no longer on the PC goes back to its own place
+        let k = self.aggiunta(&v).filter(|k| self.mancano.contains(k)).unwrap_or_else(|| { let mut k = id.clone(); while self.config.app.contains_key(&k) { k += "-rs" } k });
         let (t, c, d) = (self.tx.clone(), ctx.clone(), self.dati.clone());
         self.lavora(ctx, "Scarico…", v.peso, move |avanza| Arrivo::Aggiunta(v.installa(&d, &k, |f, n| { let _ = t.send(Arrivo::Fase(f, n)); c.request_repaint(); }, avanza)));
         self.vetrina.in_corso = Some(id);
         self.esito = prima;
     }
+    pub fn installa_dallo_store(&mut self, ctx: &Context, id: Vec<String>) {
+        if id.is_empty() { return }
+        self.vetrina.importate = id.into();
+        self.carica_negozio(ctx);
+    }
+    /// The name of the one being installed.
+    pub fn in_corso(&self) -> Option<&str> { let id = self.vetrina.in_corso.as_ref()?; self.vetrina.catalogo.as_ref()?.voci.iter().find(|v| v.id == *id).map(|v| v.nome.as_str()) }
     fn accoda(&mut self, id: String) {
         if self.lavoro.is_none() { self.esito = None }
         if self.vetrina.in_corso.as_ref() != Some(&id) && !self.vetrina.coda.contains(&id) { self.vetrina.coda.push_back(id) }
@@ -88,8 +98,8 @@ impl Finestra {
     /// A program's buttons: install it, or open and update it if it's already there.
     fn comandi(&self, ui: &Ui, v: &Voce) -> (String, Vec<(Gesto, &str, f32)>) {
         if v.siamo_noi() || self.vetrina.in_corso.as_ref() == Some(&v.id) || self.vetrina.coda.contains(&v.id) { return (String::new(), vec![]) }
-        let Some(k) = self.aggiunta(v) else { return (chiave(&v.id), self.larghi(ui, vec![(Gesto::Installa, self.t("Installa"))])) };
-        let mut b = vec![(Gesto::Apri, if self.mancano.contains(&k) { self.t("Vedi") } else { self.t("Apri") })];
+        let Some(k) = self.aggiunta(v).filter(|k| !self.mancano.contains(k)) else { return (chiave(&v.id), self.larghi(ui, vec![(Gesto::Installa, self.t("Installa"))])) };
+        let mut b = vec![(Gesto::Apri, self.t("Apri"))];
         if self.nuove.contains_key(&k) && self.lavoro.is_none() { b.push((Gesto::Aggiorna, "")) }
         (format!("app:{k}"), self.larghi(ui, b))
     }
@@ -200,7 +210,12 @@ impl Finestra {
         self.vetrina.catalogo = Some(cat);
     }
     pub fn scheda_negozio(&mut self, ui: &mut Ui, id: &str) {
-        let Some(cat) = self.vetrina.catalogo.take() else { return self.vai(Pagina::Negozio) };
+        let Some(cat) = self.vetrina.catalogo.take() else {
+            // arrived from an app's page: the catalogue may still have to be opened
+            self.carica_negozio(ui.ctx());
+            if !self.vetrina.cerco { return self.vai(Pagina::Negozio) }
+            return self.pannello(ui, |ui| self.sotto(ui, self.t("Apro il catalogo…")));
+        };
         let Some(v) = cat.voci.iter().find(|v| v.id == id) else { self.vetrina.catalogo = Some(cat); return self.vai(Pagina::Negozio) };
         let c = self.col;
         if ui.button(self.t("Indietro")).clicked() || self.vetrina.confermo.is_none() && ui.input(|i| i.key_pressed(Key::Escape)) { self.vai(Pagina::Negozio) }
