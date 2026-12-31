@@ -36,8 +36,11 @@ Compress-Archive $out $zip -Force
 # "x86-64", with the hyphen, on purpose: RustyHub skips files with that name when it updates itself, and takes the zip
 $exe = "$PSScriptRoot\target\RustyHub-x86-64.exe"
 Copy-Item "$out\rustyhub.exe" $exe
+# the same program: with "Setup" in its name it installs itself
+$setup = "$PSScriptRoot\target\RustyHub-Setup.exe"
+Copy-Item $exe $setup
 Copy-Item "$out\THIRD-PARTY-LICENSES.txt" "$PSScriptRoot\target"
-foreach ($f in $zip, $exe) {
+foreach ($f in $zip, $exe, $setup) {
     $hash = (Get-FileHash $f).Hash.ToLower()
     [IO.File]::WriteAllText("$f.sha256", "$hash  $(Split-Path $f -Leaf)`n")
     "Ready: $f"; "SHA-256: $hash"

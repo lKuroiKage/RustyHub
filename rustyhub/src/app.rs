@@ -246,8 +246,10 @@ pub fn sha256(d: &[u8]) -> String { unsafe {
 } }
 
 pub fn scarica_giusto(p: &Proposta, avanza: impl Fn(u64)) -> Esito<Vec<u8>> {
+    // without a checksum there's no telling whether it's the real one
+    if p.impronta.is_empty() { return Err("Nessuna impronta pubblicata: non posso controllare che il file sia integro.".into()) }
     let b = scarica(&p.indirizzo, MASSIMO, avanza)?;
-    if b.len() as u64 != p.peso || (!p.impronta.is_empty() && sha256(&b) != p.impronta) { return Err("Il file scaricato non corrisponde a quello pubblicato. Non l’ho installato.".into()) }
+    if b.len() as u64 != p.peso || sha256(&b) != p.impronta { return Err("Il file scaricato non corrisponde a quello pubblicato. Non l’ho installato.".into()) }
     Ok(b)
 }
 /// The project to get new versions from, empty if unknown.
@@ -262,8 +264,6 @@ pub fn aggiorna(dati: &Path, id: &str, a: &AppScelta, fase: impl Fn(&'static str
         p.id = id.into();
         return installa(dati, &p, avanza).map(|x| match x { Aggiunta::App(_, n) => Aggiunta::App(id.into(), AppScelta { versione: n.versione, exe: n.exe, ..a.clone() }), x => x })
     }
-    // it starts by itself: without a checksum there's no telling whether it's the real one
-    if p.impronta.is_empty() { return Err("Nessuna impronta pubblicata: non posso controllare che il file sia integro.".into()) }
     let b = scarica_giusto(&p, avanza)?;
     fase("Installo…", 0);
     esegui_aggiornamento(id, a, &p.file, &b)
@@ -585,7 +585,7 @@ mod prove {
         assert_eq!(i(&["rbu-0.8.0-aarch64-setup.exe", "rbu-0.8.0-x86_64-pc-windows-msvc.zip", "rbu-0.8.0-x86_64-setup.exe"]).as_deref(), Some("rbu-0.8.0-x86_64-setup.exe"));
         assert_eq!(i(&["x.zip", "x.exe"]), None);
         // our loose .exe has this name because updates must take the .zip, in older versions too
-        assert_eq!(s(&["RustyHub-0.5.2-x86_64-pc-windows-msvc.zip", "RustyHub-x86-64.exe"]).as_deref(), Some("RustyHub-0.5.2-x86_64-pc-windows-msvc.zip"));
+        assert_eq!(s(&["RustyHub-0.5.2-x86_64-pc-windows-msvc.zip", "RustyHub-Setup.exe", "RustyHub-x86-64.exe"]).as_deref(), Some("RustyHub-0.5.2-x86_64-pc-windows-msvc.zip"));
         assert_eq!(s(&["arke-0.15.2-arm64.exe", "arke-0.15.2-setup.exe", "arke-0.15.2.exe", "arke-0.15.2.exe.sha256", "arke.exe"]).as_deref(), Some("arke-0.15.2.exe"));
         assert_eq!(s(&["Argus_0.10.0_arm64.exe", "Argus_0.10.0_x64-setup.exe", "Argus_0.10.0_x64.exe"]).as_deref(), Some("Argus_0.10.0_x64.exe"));
         assert_eq!(s(&["rustyfiles-osx-Portable.zip", "rustyfiles-win-arm64-Portable.zip", "rustyfiles-win-Portable.zip", "rustyfiles-win-Setup.exe"]).as_deref(), Some("rustyfiles-win-Portable.zip"));
@@ -608,6 +608,9 @@ mod prove {
         let p = proposta("a/Coso", &info, &u("https://github.com/a/Coso/x.exe"), false).unwrap();
         assert_eq!((p.id.as_str(), p.app.versione.as_str(), p.impronta.as_str(), p.rust, p.app.licenza.as_str()), ("coso", "1.2", "ab", false, ""));
         assert!(proposta("a/Coso", &info, &u("https://altrove.it/x.exe"), false).is_err());
+        // without a checksum nothing is downloaded
+        let d = std::env::temp_dir().join(format!("rustyhub-senza-impronta-{}", std::process::id()));
+        assert!(installa(&d, &Proposta { impronta: String::new(), ..p }, |_| {}).is_err_and(|e| e.starts_with("Nessuna impronta")) && !d.exists());
     }
     #[test]
     fn zip_app_mod_e_aggiornamento() {

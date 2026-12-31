@@ -22,7 +22,9 @@ After each code change: turn the mod off, run `try.ps1` again, turn it back on. 
 
 ### With a coding agent
 
-Open your copy of the template in Claude Code, Gemini CLI, Codex, Cursor or a similar agent and describe the mod, for example "show today's weather in a corner". The instructions are in `AGENTS.md`; `CLAUDE.md` and `GEMINI.md` only point to it, so change that one. Read the code before you turn the mod on: it runs with your permissions.
+The quickest way: in RustyHub open **+** and press **Ask your agent** next to **Create a mod**. It saves a single file with the instructions, this guide and the template. Give it to your agent and describe the mod.
+
+If you have the RustyHub source, open your copy of the template in Claude Code, Gemini CLI, Codex, Cursor or a similar agent and describe the mod, for example "show today's weather in a corner". The instructions are in `AGENTS.md`; `CLAUDE.md` and `GEMINI.md` only point to it, so change that one. Read the code before you turn the mod on: it runs with your permissions.
 
 ## `mod.toml`
 

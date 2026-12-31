@@ -11,7 +11,9 @@ use windows::Win32::{
 };
 use windows_core::*;
 
-const CLASSE: PCWSTR = w!("RustyHubNucleo");
+pub const CLASSE: PCWSTR = w!("RustyHubNucleo");
+/// WM_COMMAND number of "Quit" in the menu.
+pub const CHIUDI: usize = 2;
 const WM_ICONA: u32 = WM_APP + 1;
 const WM_APRI: u32 = WM_APP + 2;
 const WM_MOD: u32 = WM_APP + 3; // lparam: Box<(id, giro, Option<ModMessage>)>
@@ -328,15 +330,25 @@ fn sempre(id: &str) -> bool { let mut si = false; con(|a| si = a.config.app.get(
 fn avvio_con_windows(metti: Option<bool>) -> bool { unsafe {
     let nome = w!("RustyHub");
     match metti {
-        Some(true) => if let Ok(e) = std::env::current_exe() {
-            let v: Vec<u16> = format!("\"{}\"\0", e.display()).encode_utf16().collect();
-            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, AVVIO, nome, REG_SZ.0, Some(v.as_ptr() as _), v.len() as u32 * 2);
-        },
+        Some(true) => if let Ok(e) = std::env::current_exe() { avvia_questo(&e) },
         Some(false) => { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, AVVIO, nome); }
         None => {}
     }
     RegGetValueW(HKEY_CURRENT_USER, AVVIO, nome, RRF_RT_REG_SZ, None, None, None).is_ok()
 } }
+
+fn avvia_questo(p: &std::path::Path) { unsafe {
+    let v: Vec<u16> = format!("\"{}\"\0", p.display()).encode_utf16().collect();
+    let _ = RegSetKeyValueW(HKEY_CURRENT_USER, AVVIO, w!("RustyHub"), REG_SZ.0, Some(v.as_ptr() as _), v.len() as u32 * 2);
+} }
+/// After installing: whoever already had it start with Windows gets the installed one.
+pub fn avvio_segue(p: &std::path::Path) { if avvio_con_windows(None) { avvia_questo(p) } }
+/// After uninstalling: a copy kept elsewhere keeps its own entry.
+pub fn avvio_via(p: &std::path::Path) {
+    let (mut b, mut l) = ([0u16; 1024], 2048);
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, AVVIO, w!("RustyHub"), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut l)) };
+    if r.is_ok() && String::from_utf16_lossy(&b).trim_end_matches('\0').trim_matches('"').eq_ignore_ascii_case(&p.display().to_string()) { avvio_con_windows(Some(false)); }
+}
 
 fn icona(lato: i32) -> Result<HICON> { unsafe {
     let mut p = crate::icons::svg(include_bytes!("../resources/hub.svg"), lato as u32);
@@ -358,7 +370,7 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsa
             WM_RBUTTONUP => { let mut x = None; con(|a| x = Some((a.config.generali.lingua == "en", a.app()))); if let Some((en, app)) = x { menu(h, en, app) } }
             _ => {}
         },
-        WM_COMMAND => match w.0 & 0xffff { 1 => con(|a| a.apri_finestra()), 2 => { let _ = DestroyWindow(h); } _ => {} },
+        WM_COMMAND => match w.0 & 0xffff { 1 => con(|a| a.apri_finestra()), CHIUDI => { let _ = DestroyWindow(h); } _ => {} },
         WM_APRI | WM_HOTKEY => con(|a| a.apri_finestra()),
         WM_MOD => { let (id, g, x) = *Box::from_raw(l.0 as *mut (String, u32, Option<ModMessage>)); con(|a| a.da_mod(&id, g, x)) }
         WM_FINESTRA => { let x = *Box::from_raw(l.0 as *mut Option<DaFinestra>); con(|a| a.da_finestra(x)) }
@@ -399,6 +411,7 @@ pub fn avvia(apri: bool) -> Result<()> { unsafe {
     hub.guarda_app();
     if apri || !hub.config.generali.configurato { hub.apri_finestra() }
     crate::self_update::pulisci();
+    crate::install::rinfresca();
     if hub.config.generali.da_solo {
         let h = hwnd.0 as isize;
         std::thread::spawn(move || if crate::self_update::da_solo() { let _ = PostMessageW(Some(HWND(h as _)), WM_RINNOVATO, WPARAM(0), LPARAM(0)); });

@@ -12,6 +12,12 @@ pub fn cartella() -> Option<PathBuf> {
         d.map(PathBuf::from)
     }
 }
+/// Where to save a file with this name, without replacing one that is already there.
+pub fn libero(nome: &str) -> Option<PathBuf> {
+    let (d, n) = (cartella()?, Path::new(nome));
+    let (base, est) = (n.file_stem()?.to_string_lossy(), n.extension().unwrap_or_default().to_string_lossy());
+    std::iter::once(d.join(n)).chain((1..).map(|i| d.join(format!("{base} ({i}).{est}")))).find(|f| !f.exists())
+}
 /// The page it started from and the file's address, without the part after "?": it can hold personal keys.
 pub fn indirizzi(f: &Path) -> [String; 2] { leggi_indirizzi(&std::fs::read_to_string(format!("{}:Zone.Identifier", f.display())).unwrap_or_default()) }
 fn leggi_indirizzi(t: &str) -> [String; 2] {

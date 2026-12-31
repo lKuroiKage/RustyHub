@@ -1,10 +1,12 @@
 //! RustyHub: a single icon to run, configure and watch over mods. Not affiliated with the Rust Foundation.
 #![windows_subsystem = "windows"]
+mod agent;
 mod app;
 mod sky;
 mod as_mod;
 mod config;
 mod usage;
+mod install;
 mod definition;
 mod window;
 mod language;
@@ -22,10 +24,12 @@ mod tray;
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--finestra") => return window::apri(),
+        Some("--uninstall") => return install::disinstalla(),
         Some("--version" | "-V") => return scrivi(concat!("rustyhub ", env!("CARGO_PKG_VERSION"))),
-        Some("--help" | "-h") => return scrivi("RustyHub: a dashboard for your Rust apps and mods.\n\nUsage: rustyhub [--version | --help]\n\nWithout options it starts next to the clock."),
+        Some("--help" | "-h") => return scrivi("RustyHub: a dashboard for your Rust apps and mods.\n\nUsage: rustyhub [--version | --help | --uninstall]\n\nWithout options it starts next to the clock."),
         _ => {}
     }
+    if std::env::current_exe().is_ok_and(|e| install::da_installatore(&e)) { return window::installatore() }
     let _ = core::avvia(std::env::args().nth(1).as_deref() == Some("--apri"));
 }
 /// A windowed program has no terminal of its own: it uses the one it was started from, if any.

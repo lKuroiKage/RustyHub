@@ -56,7 +56,10 @@ pub fn importa(dati: &Path, zip: &Path) -> Result<Config, String> {
         let mut v: Value = serde_json::from_str(&testo).map_err(|_| no())?;
         if !v["generali"].is_object() || !v["mod"].is_object() { return Err(no()) }
         testi(&mut v, &mut |s| if let Some(n) = s.strip_prefix(SEGNO) { *s = if n.contains(['/', '\\', ':']) || n == ".." { String::new() } else { dati.join("file").join(n).display().to_string() } });
-        let c: Config = serde_json::from_value(v).map_err(|_| no())?;
+        let mut c: Config = serde_json::from_value(v).map_err(|_| no())?;
+        // it may be someone else's: nothing starts by itself, whoever imports it turns on what they trust
+        c.moduli.values_mut().for_each(|m| m.accesa = false);
+        c.app.values_mut().filter_map(|a| a.come_mod.as_mut()).for_each(|m| m.sempre = false);
         for d in ["file", "mod"] {
             for f in crate::app::file_in(&t.join(d)) {
                 let a = dati.join(d).join(f.strip_prefix(t.join(d)).unwrap());
@@ -75,6 +78,7 @@ pub fn importa(dati: &Path, zip: &Path) -> Result<Config, String> {
 #[cfg(test)]
 mod prove {
     use super::*;
+    use crate::config::ComeMod;
     use serde_json::json;
     #[test]
     fn va_e_torna_su_un_altro_pc() {
@@ -88,15 +92,18 @@ mod prove {
         let mut c = Config::default();
         c.generali.lingua = "en".into();
         let s = c.moduli.entry("barra".into()).or_default();
+        (s.installata, s.accesa) = (true, true);
         s.valori.insert("cartelle".into(), json!([{ "percorso": p(""), "icona": p("film è.mkv") }]));
         s.valori.insert("ripiano".into(), json!([p("film è.mkv")]));
         s.valori.insert("altro".into(), json!(p("nota.md")));
-        c.app.insert("coso".into(), crate::config::AppScelta { exe: "coso.exe".into(), da: "a/coso".into(), ..Default::default() });
+        c.app.insert("coso".into(), crate::config::AppScelta { exe: "coso.exe".into(), da: "a/coso".into(), come_mod: Some(ComeMod { sempre: true }), ..Default::default() });
         esporta(&a, &c, &zip).unwrap();
         assert!(!a.join("esporta.tmp").exists() && a.join("film è.mkv").exists());
         std::fs::write(b.join("impostazioni.json"), "prima").unwrap();
         let n = importa(&b, &zip).unwrap();
+        c.app.get_mut("coso").unwrap().come_mod = Some(ComeMod { sempre: false }); // the rest is the same, but nothing starts by itself
         assert_eq!((n.generali.lingua.as_str(), &n.app), ("en", &c.app));
+        assert!(n.moduli["barra"].installata && !n.moduli["barra"].accesa);
         let v = &n.moduli["barra"].valori;
         assert_eq!(std::fs::read_to_string(v["cartelle"][0]["icona"].as_str().unwrap()).unwrap(), "video");
         assert_eq!((&v["ripiano"][0], &v["altro"]), (&json!(p("film è.mkv")), &json!(p("nota.md")))); // not copied

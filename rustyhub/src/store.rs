@@ -46,8 +46,12 @@ impl Finestra {
     fn carica_negozio(&mut self, ctx: &Context) {
         if self.vetrina.cerco || self.vetrina.quando.is_some_and(|q| q.elapsed() < Duration::from_secs(3600)) { return }
         self.vetrina.cerco = true;
-        let (t, c, d) = (self.tx.clone(), ctx.clone(), self.dati.clone());
-        std::thread::spawn(move || { let _ = t.send(Arrivo::Negozio(catalog::carica(&d))); c.request_repaint(); });
+        let (t, c, d, vuoto) = (self.tx.clone(), ctx.clone(), self.dati.clone(), self.vetrina.catalogo.is_none());
+        std::thread::spawn(move || {
+            // the saved one shows at once, while the network answers
+            if vuoto && let Some(v) = catalog::salvato(&d) { let _ = t.send(Arrivo::Salvate(v)); c.request_repaint(); }
+            let _ = t.send(Arrivo::Negozio(catalog::carica(&d))); c.request_repaint();
+        });
     }
     pub fn via_vetrina(&mut self) { self.icone.retain(|k, _| !k.starts_with("rs:")); self.vetrina.icone.clear(); }
     /// Among the added apps, if it's there.
@@ -55,7 +59,8 @@ impl Finestra {
 
     /// The next in the queue, when nothing else is running.
     pub fn prossima(&mut self, ctx: &Context) {
-        if self.lavoro.is_some() { return }
+        // while checking, the saved catalogue may still list a version Rustyard withdrew
+        if self.lavoro.is_some() || self.vetrina.cerco { return }
         let Some(id) = self.vetrina.coda.pop_front() else { return };
         let Some(v) = self.vetrina.catalogo.as_ref().and_then(|c| c.voci.iter().find(|v| v.id == id)).cloned() else { return };
         // earlier errors stay there to be read
@@ -82,7 +87,7 @@ impl Finestra {
     }
     /// A program's buttons: install it, or open and update it if it's already there.
     fn comandi(&self, ui: &Ui, v: &Voce) -> (String, Vec<(Gesto, &str, f32)>) {
-        if self.vetrina.in_corso.as_ref() == Some(&v.id) || self.vetrina.coda.contains(&v.id) { return (String::new(), vec![]) }
+        if v.siamo_noi() || self.vetrina.in_corso.as_ref() == Some(&v.id) || self.vetrina.coda.contains(&v.id) { return (String::new(), vec![]) }
         let Some(k) = self.aggiunta(v) else { return (chiave(&v.id), self.larghi(ui, vec![(Gesto::Installa, self.t("Installa"))])) };
         let mut b = vec![(Gesto::Apri, if self.mancano.contains(&k) { self.t("Vedi") } else { self.t("Apri") })];
         if self.nuove.contains_key(&k) && self.lavoro.is_none() { b.push((Gesto::Aggiorna, "")) }
@@ -100,7 +105,7 @@ impl Finestra {
         if self.vetrina.in_corso.as_ref() == Some(&v.id) && let Some((t, n, tutto)) = self.lavoro {
             scrivi(if tutto > 0 { format!("{} {} / {}", self.t(t), self.peso(n), self.peso(tutto)) } else { self.t(t).to_string() });
             self.barra(ui, Rect::from_min_max(pos2(z.left(), z.bottom() - 6.), z.right_bottom()), n, tutto);
-        } else if self.vetrina.coda.contains(&v.id) { scrivi(self.t("In coda…").into()) } else { return false }
+        } else if self.vetrina.coda.contains(&v.id) { scrivi(self.t("In coda…").into()) } else if v.siamo_noi() { scrivi(self.t("Installata").into()) } else { return false }
         true
     }
     fn peso(&self, n: u64) -> String {
@@ -219,7 +224,7 @@ impl Finestra {
                     ui.spacing_mut().item_spacing.x = 6.;
                     if b[0].0 == Gesto::Installa { if ui.add(self.primo(b[0].1)).clicked() { gesto = Some(Gesto::Installa) } }
                     else { let (_, z) = ui.allocate_space(vec2(b.iter().map(|x| x.2 + 6.).sum::<f32>() - 6., 28.)); gesto = self.premi(ui, z.min, &chi, &v.nome, &b); }
-                    salva = ui.add_enabled(self.lavoro.is_none(), Button::new(self.t("Scarica il file"))).on_hover_text(self.t("Lo salva in Download senza installarlo")).clicked();
+                    salva = ui.add_enabled(self.lavoro.is_none() && !self.vetrina.cerco, Button::new(self.t("Scarica il file"))).on_hover_text(self.t("Lo salva in Download senza installarlo")).clicked();
                     pagina = ui.button("Rustyard").clicked();
                 }); }
                 ui.add_space(14.);

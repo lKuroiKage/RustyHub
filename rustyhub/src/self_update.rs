@@ -3,7 +3,7 @@
 use crate::app::{self, Esito, Proposta};
 use std::{os::windows::process::CommandExt, path::{Path, PathBuf}, process::Command, time::Duration};
 
-const PROGETTO: &str = "lKuroiKage/RustyHub";
+pub const PROGETTO: &str = "lKuroiKage/RustyHub";
 const PROGRAMMA: &str = "rustyhub.exe";
 const CARTELLA: &str = "Non posso scrivere nella cartella di RustyHub.";
 
@@ -11,7 +11,6 @@ const CARTELLA: &str = "Non posso scrivere nella cartella di RustyHub.";
 pub fn cerca() -> Esito<Option<Proposta>> { app::cerca(PROGETTO, false).map(|p| Some(p).filter(|p| app::piu_nuova(&p.app.versione, env!("CARGO_PKG_VERSION")))) }
 
 pub fn installa(p: &Proposta, avanza: impl Fn(u64)) -> Esito<()> {
-    if p.impronta.is_empty() { return Err("Nessuna impronta pubblicata: non posso controllare che il file sia integro.".into()) }
     let qui = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf())).ok_or("Non trovo la cartella di RustyHub.")?;
     let b = app::scarica_giusto(p, avanza)?;
     let prova = qui.join(".rustyhub-nuovo"); // on the same disk: files only need to be moved

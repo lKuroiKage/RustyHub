@@ -1,5 +1,5 @@
 //! The window. It's a separate process: when closed it uses nothing.
-use crate::{app::{self, Aggiunta, Proposta}, backup, sky::{self, Cielo}, config::*, usage::{self, Misure}, definition::{self, Campo, Definizione, Tipo}, language::{LINGUE, traduci}, pixels, icons, self_update, catalog::{self, Catalogo}, hotkeys, theme};
+use crate::{agent, app::{self, Aggiunta, Proposta}, backup, sky::{self, Cielo}, config::*, usage::{self, Misure}, definition::{self, Campo, Definizione, Tipo}, language::{LINGUE, traduci}, pixels, icons, self_update, catalog::{self, Catalogo}, hotkeys, theme};
 use eframe::egui::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::{Foundation::HWND, Graphics::Dwm::*, System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess}, UI::WindowsAndMessaging::{HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindow}};
@@ -36,11 +36,14 @@ const SIMBOLI: [(&str, &str); 10] = [
 
 #[path = "store.rs"]
 mod store;
+#[path = "setup.rs"]
+mod setup;
+pub use setup::apri as installatore;
 
 #[derive(Clone, PartialEq)]
 enum Pagina { Negozio, Scheda(String), Casa, Voce(String), Aggiungi, Impostazioni, Installa }
 /// What arrives from other threads.
-enum Arrivo { Negozio(Result<Catalogo, String>), Vetrina(String, Stile, usize, Vec<u8>), Salvato(Result<PathBuf, String>), Nucleo(VersoFinestra), Icona(String, Stile, Option<(usize, [Vec<u8>; 3])>), Sito(String, Option<image::RgbaImage>), Versione(String, String, Option<(String, String)>, String), Sfondo(Option<ColorImage>), File(Scelto, PathBuf),
+enum Arrivo { Salvate(Catalogo), Negozio(Result<Catalogo, String>), Vetrina(String, Stile, usize, Vec<u8>), Salvato(Result<PathBuf, String>), Nucleo(VersoFinestra), Icona(String, Stile, Option<(usize, [Vec<u8>; 3])>), Sito(String, Option<image::RgbaImage>), Versione(String, String, Option<(String, String)>, String), Sfondo(Option<ColorImage>), File(Scelto, PathBuf),
     Trovata(Result<Proposta, String>, Option<String>), Hub(Result<Option<Proposta>, String>, bool), Rinnovato(Result<(), String>), Avanza(u64), Fase(&'static str, u64), Aggiunta(Result<Aggiunta, String>), Esportato(Result<(), String>), Importato(Result<Config, String>), Tolta(String, bool), Disinstallata(String, Option<ComeMod>, Result<bool, String>), Strumenti(Option<Result<(), String>>, (bool, bool)), Tema(Result<theme::Letto, String>) }
 #[derive(Clone)]
 enum Scelto { Sfondo, Campo(String, String), Voce(String, String), Programma, Esporta, Importa, EsportaTema }
@@ -76,7 +79,7 @@ struct Finestra {
     resti: Option<(String, bool)>, // app just uninstalled; whether the leftover finder is being downloaded
     niente_rimasti: Option<bool>, // Some(false) while looking for it on GitHub, Some(true) if it can't be found any more
     vetrina: store::Vetrina, chiedo_icona: mpsc::Sender<(catalog::Voce, Stile)>,
-    config: Config, stati: BTreeMap<String, StatoMod>, avvio: bool, collegata: bool,
+    config: Config, stati: BTreeMap<String, StatoMod>, avvio: bool, chiedo_avvio: bool, chiedo_agente: bool, collegata: bool, // chiedo_avvio: first start, whether to start with Windows
     moduli: Vec<Definizione>, dati: PathBuf,
     pagina: Pagina, app: bool, filtro: String, scelte: Option<BTreeSet<String>>, bozze: HashMap<(String, String), String>,
     misure: Misure, storia: HashMap<String, VecDeque<f32>>, ultima: Instant,
@@ -94,12 +97,20 @@ fn davanti(hwnd: isize) { unsafe {
     for z in [HWND_TOPMOST, HWND_NOTOPMOST] { let _ = SetWindowPos(h, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
     let _ = SetForegroundWindow(h);
 } }
+/// Stops that process only if it's still RustyHub: Windows gives the numbers of closed programs to others.
+/// After an update, the one still running is called `.vecchio`.
+fn ferma_nucleo(p: u32, mio: &str) -> bool { unsafe {
+    // while it's open, its number can't go to another
+    let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, p) else { return false };
+    let h = windows_core::Owned::new(h);
+    app::percorso(p).is_some_and(|x| x.strip_suffix(".vecchio").unwrap_or(&x) == mio.strip_suffix(".vecchio").unwrap_or(mio)) && TerminateProcess(*h, 1).is_ok()
+} }
 /// Asks the core to quit. If it's frozen it stops it: Windows then closes mods and window.
 fn esci() {
     std::thread::spawn(|| invia(DaFinestra::Esci));
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(8));
-        if let Some(p) = std::env::args().nth(2).and_then(|p| p.parse().ok()) { unsafe { if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, p) { let _ = TerminateProcess(h, 1); } } }
+        if let (Some(p), Some(mio)) = (std::env::args().nth(2).and_then(|p| p.parse().ok()), app::percorso(std::process::id())) { ferma_nucleo(p, &mio); }
         std::process::exit(1);
     });
 }
@@ -120,20 +131,43 @@ pub fn apri() {
     }
 }
 
+fn caratteri() -> FontDefinitions {
+    let mut f = FontDefinitions::empty();
+    let peso = |d: &'static [u8], w: f32, giu: f32| Arc::new(FontData::from_static(d).tweak(FontTweak { coords: epaint::text::VariationCoords::new([(b"wght", w)]), y_offset_factor: giu, ..Default::default() }));
+    let (cascadia, doto) = (include_bytes!("../resources/CascadiaMono.ttf"), include_bytes!("../resources/Doto.ttf"));
+    f.font_data.insert("mono".into(), peso(cascadia, 400., 0.));
+    f.font_data.insert("grasso".into(), peso(cascadia, 650., 0.));
+    f.font_data.insert("punti".into(), peso(doto, 900., 0.));
+    f.families.insert(FontFamily::Monospace, vec!["mono".into()]);
+    f.families.insert(FontFamily::Proportional, vec!["mono".into()]);
+    f.families.insert(FontFamily::Name("grasso".into()), vec!["grasso".into()]);
+    f.families.insert(FontFamily::Name("punti".into()), vec!["punti".into(), "grasso".into()]);
+    f
+}
+fn stile_base(ctx: &Context, c: Colori) {
+    ctx.all_styles_mut(|s| {
+        s.override_font_id = Some(mono(14.));
+        s.interaction.selectable_labels = false;
+        s.spacing.button_padding = vec2(13., 8.);
+        s.spacing.item_spacing = vec2(12., 6.);
+        s.spacing.interact_size = vec2(38., 36.);
+        s.spacing.scroll = style::ScrollStyle { bar_width: 8., floating: false, ..style::ScrollStyle::solid() };
+        let v = &mut s.visuals;
+        v.override_text_color = Some(c.t);
+        v.panel_fill = c.fondo; v.window_fill = c.tessera; v.extreme_bg_color = c.fondo; v.text_edit_bg_color = Some(c.fondo);
+        v.window_stroke = Stroke::new(1., c.linea);
+        v.selection.bg_fill = c.scuro; v.selection.stroke = Stroke::new(1., c.principale);
+        v.hyperlink_color = c.chiaro;
+        for (w, b) in [(&mut v.widgets.noninteractive, c.linea), (&mut v.widgets.inactive, c.linea), (&mut v.widgets.hovered, c.tenue), (&mut v.widgets.active, c.chiaro), (&mut v.widgets.open, c.tenue)] {
+            w.bg_fill = c.linea; w.weak_bg_fill = c.tessera; w.bg_stroke = Stroke::new(1., b); w.fg_stroke = Stroke::new(1., c.t); w.corner_radius = 8.into(); w.expansion = 0.;
+        }
+    });
+}
+
 impl Finestra {
     fn nuova(cc: &eframe::CreationContext) -> Finestra {
         let ctx = cc.egui_ctx.clone();
-        let mut f = FontDefinitions::empty();
-        let peso = |d: &'static [u8], w: f32, giu: f32| Arc::new(FontData::from_static(d).tweak(FontTweak { coords: epaint::text::VariationCoords::new([(b"wght", w)]), y_offset_factor: giu, ..Default::default() }));
-        let (cascadia, doto) = (include_bytes!("../resources/CascadiaMono.ttf"), include_bytes!("../resources/Doto.ttf"));
-        f.font_data.insert("mono".into(), peso(cascadia, 400., 0.));
-        f.font_data.insert("grasso".into(), peso(cascadia, 650., 0.));
-        f.font_data.insert("punti".into(), peso(doto, 900., 0.));
-        f.families.insert(FontFamily::Monospace, vec!["mono".into()]);
-        f.families.insert(FontFamily::Proportional, vec!["mono".into()]);
-        f.families.insert(FontFamily::Name("grasso".into()), vec!["grasso".into()]);
-        f.families.insert(FontFamily::Name("punti".into()), vec!["punti".into(), "grasso".into()]);
-        ctx.set_fonts(f);
+        ctx.set_fonts(caratteri());
 
         let (tx, rx) = mpsc::channel();
         // The core talks through the input; if it closes, the window closes too
@@ -160,13 +194,14 @@ impl Finestra {
         let mut io = Finestra {
             hub: None, cerco_hub: false, in_alto: false,
             link: String::new(), proposta: None, lavoro: None, esito: None, conferma: None, strumenti: None, creo: false, premi: None, tema: None, resti: None, niente_rimasti: None, vetrina: Default::default(), chiedo_icona: store::icone(dati.clone(), tx.clone(), ctx.clone()), stile: Stile::Cubik, viste: BTreeMap::new(), mancano: BTreeSet::new(),
-            col: Colori::da(&config.generali.palette), config, stati: BTreeMap::new(), avvio: false, collegata: false, moduli: vec![], dati,
+            col: Colori::da(&config.generali.palette), config, stati: BTreeMap::new(), avvio: false, chiedo_avvio: false, chiedo_agente: false, collegata: false, moduli: vec![], dati,
             pagina: Pagina::Casa, app: false, filtro: String::new(), scelte: None, bozze: HashMap::new(), misure, storia: HashMap::new(), ultima: Instant::now(),
             icone: HashMap::new(), simboli, siti: HashMap::new(), nuove: HashMap::new(), chieste: HashMap::new(), foto: None, sfondo: None, sfondo_per: None, ridotta: None, calma: Default::default(), occupate: vec![], occupo: vec![], cielo: Cielo::nuovo(cc.gl.as_ref()), tempo: 40., tx, rx, sporco: false, chiudo: false, forza: None, titolo: None, hwnd,
         };
         if std::env::var_os("RUSTYHUB_TEST").is_some() && let Some(f) = std::env::var_os("RUSTYHUB_THEME") { io.leggi_tema(&ctx, f.into()) } // tests can't drag files
         io.tutte_le_icone(&ctx);
         if !io.config.generali.configurato {
+            io.chiedo_avvio = true;
             // with no mods around there's nothing to choose: start from the apps
             if io.moduli.is_empty() { io.config.generali.configurato = true; io.sporco = true; io.app = true } else { io.pagina = Pagina::Installa }
         }
@@ -356,6 +391,7 @@ impl Finestra {
                     for p in pid { m.pid.entry(p).or_default(); }
                 }
                 Arrivo::Nucleo(VersoFinestra::Davanti) => {} // already done by whoever is listening
+                Arrivo::Salvate(c) => self.vetrina.nuovo(c),
                 Arrivo::Negozio(r) => { self.vetrina.cerco = false; match r { Ok(c) => { self.vetrina.quando = Some(Instant::now()); self.vetrina.nuovo(c) } Err(e) => self.esito = Some((true, e)) } }
                 Arrivo::Vetrina(id, s, n, i) => if s == self.stile && self.vetrina.icone.contains(&id) { let x = trama(ctx, &id, n, &i); self.icone.insert(format!("rs:{id}"), [x.clone(), x.clone(), x]); },
                 Arrivo::Salvato(r) => { self.lavoro = None; self.vetrina.in_corso = None; self.esito = Some(match r { Ok(f) => (false, format!("{} {}", self.t("Salvato in Download:"), f.file_name().unwrap_or_default().to_string_lossy())), Err(e) => (true, e) }) }
@@ -449,7 +485,7 @@ impl Finestra {
                 Arrivo::Esportato(r) => { self.lavoro = None; self.esito = Some(match r { Ok(()) => (false, "Esportato.".into()), Err(e) => (true, e) }) }
                 Arrivo::Importato(r) => { self.lavoro = None; match r {
                     Err(e) => self.esito = Some((true, e)),
-                    Ok(c) => { self.config = c.clone(); self.rileggi(ctx); self.guarda_app(ctx); self.carica_sfondo(ctx); invia(DaFinestra::Importa { config: c }); self.esito = Some((false, "Importato.".into())) }
+                    Ok(c) => { self.config = c.clone(); self.rileggi(ctx); self.guarda_app(ctx); self.carica_sfondo(ctx); invia(DaFinestra::Importa { config: c }); self.esito = Some((false, "Importato. Le mod sono spente: accendi quelle di cui ti fidi.".into())) }
                 } }
                 Arrivo::File(Scelto::Voce(id, chiave), f) => {
                     let Some(d) = self.moduli.iter().find(|d| d.id == id) else { continue };
@@ -543,6 +579,46 @@ impl Finestra {
         if self.niente_rimasti != Some(true) { self.vai(Pagina::Aggiungi); self.resti = Some((nome, true)); }
         self.scarica_rimasti(ctx);
     }
+    /// The guide for a coding agent: what it is, before saving it.
+    fn domanda_agente(&mut self, ctx: &Context) {
+        let c = self.col;
+        let r = Modal::new(Id::unique("agente")).frame(Frame::new().fill(c.tessera).stroke(Stroke::new(1., c.linea)).corner_radius(16).inner_margin(24)).show(ctx, |ui| {
+            ui.set_width(440.);
+            ui.label(RichText::new(self.t("Vuoi scaricare la guida per il tuo agente?")).font(grasso(18.)));
+            ui.add_space(8.);
+            self.sotto(ui, self.t("Un file solo con tutto quello che serve per creare una mod. Dallo a Claude Code, Codex, Gemini CLI, Cursor o simili e descrivi la mod che vuoi."));
+            ui.add_space(4.);
+            self.sotto(ui, self.t("Leggi il codice prima di accendere la mod: può fare tutto ciò che puoi fare tu."));
+            ui.add_space(12.);
+            ui.horizontal(|ui| if ui.add(self.primo(self.t("Scarica"))).clicked() { Some(true) } else if ui.button(self.t("Non ora")).clicked() { Some(false) } else { None }).inner
+        });
+        let Some(si) = r.inner.or_else(|| ctx.input(|i| i.key_pressed(Key::Escape)).then_some(false)) else { return };
+        self.chiedo_agente = false;
+        if !si { return }
+        self.esito = Some(match agent::salva() {
+            Ok(f) => {
+                let _ = std::os::windows::process::CommandExt::raw_arg(&mut std::process::Command::new("explorer.exe"), format!("/select,\"{}\"", f.display())).spawn();
+                (false, format!("{} {}", self.t("Salvato in Download:"), f.file_name().unwrap_or_default().to_string_lossy()))
+            }
+            Err(e) => (true, e),
+        });
+    }
+    /// First start: should it open with Windows?
+    fn domanda_avvio(&mut self, ctx: &Context) {
+        if self.avvio { self.chiedo_avvio = false; return }
+        let c = self.col;
+        let r = Modal::new(Id::unique("avvio")).frame(Frame::new().fill(c.tessera).stroke(Stroke::new(1., c.linea)).corner_radius(16).inner_margin(24)).show(ctx, |ui| {
+            ui.set_width(440.);
+            ui.label(RichText::new(self.t("Vuoi far avviare RustyHub con Windows?")).font(grasso(18.)));
+            ui.add_space(8.);
+            self.sotto(ui, self.t("Resta accanto all’orologio. Puoi cambiare idea dalle impostazioni."));
+            ui.add_space(12.);
+            ui.horizontal(|ui| if ui.add(self.primo(self.t("Sì"))).clicked() { Some(true) } else if ui.button(self.t("No")).clicked() { Some(false) } else { None }).inner
+        });
+        let Some(si) = r.inner.or_else(|| ctx.input(|i| i.key_pressed(Key::Escape)).then_some(false)) else { return };
+        self.chiedo_avvio = false;
+        if si { self.avvio = true; invia(DaFinestra::Avvio { si }) }
+    }
     /// The theme is shown before it's used.
     fn domanda_tema(&mut self, ctx: &Context) {
         let Some((_, foto)) = &self.tema else { return };
@@ -597,7 +673,7 @@ impl Finestra {
             self.sotto(ui, &if p.app.licenza.is_empty() { self.t("Licenza sconosciuta").to_string() } else { format!("{} {}", self.t("Licenza"), p.app.licenza) });
             for (male, t) in [(p.impronta.is_empty(), self.t("Nessuna impronta pubblicata: non posso controllare che il file sia integro.")), (!p.rust, self.t("Non risulta scritto principalmente in Rust."))] { if male { ui.label(RichText::new(t).color(ERRORE)); } }
             ui.add_space(8.);
-            ui.horizontal(|ui| { si = ui.add(self.primo(if aggiorna { self.t("Scarica e aggiorna") } else { self.t("Scarica e aggiungi") })).clicked(); no = ui.button(self.t("Annulla")).clicked(); });
+            ui.horizontal(|ui| { si = ui.add_enabled(!p.impronta.is_empty(), self.primo(if aggiorna { self.t("Scarica e aggiorna") } else { self.t("Scarica e aggiungi") })).clicked(); no = ui.button(self.t("Annulla")).clicked(); });
         });
         if si { let d = self.dati.clone(); self.lavora(ui.ctx(), "Scarico…", p.peso, move |a| Arrivo::Aggiunta(app::installa(&d, &p, a))) } else if no { self.proposta = None; self.resti = None }
     }
@@ -702,23 +778,7 @@ impl Finestra {
     fn stile(&mut self, ctx: &Context) {
         let c = Colori::da(&self.config.generali.palette);
         self.col = c;
-        ctx.all_styles_mut(|s| {
-            s.override_font_id = Some(mono(14.));
-            s.interaction.selectable_labels = false;
-            s.spacing.button_padding = vec2(13., 8.);
-            s.spacing.item_spacing = vec2(12., 6.);
-            s.spacing.interact_size = vec2(38., 36.);
-            s.spacing.scroll = style::ScrollStyle { bar_width: 8., floating: false, ..style::ScrollStyle::solid() };
-            let v = &mut s.visuals;
-            v.override_text_color = Some(c.t);
-            v.panel_fill = c.fondo; v.window_fill = c.tessera; v.extreme_bg_color = c.fondo; v.text_edit_bg_color = Some(c.fondo);
-            v.window_stroke = Stroke::new(1., c.linea);
-            v.selection.bg_fill = c.scuro; v.selection.stroke = Stroke::new(1., c.principale);
-            v.hyperlink_color = c.chiaro;
-            for (w, b) in [(&mut v.widgets.noninteractive, c.linea), (&mut v.widgets.inactive, c.linea), (&mut v.widgets.hovered, c.tenue), (&mut v.widgets.active, c.chiaro), (&mut v.widgets.open, c.tenue)] {
-                w.bg_fill = c.linea; w.weak_bg_fill = c.tessera; w.bg_stroke = Stroke::new(1., b); w.fg_stroke = Stroke::new(1., c.t); w.corner_radius = 8.into(); w.expansion = 0.;
-            }
-        });
+        stile_base(ctx, c);
         // Windows title bar in the same colour as the background
         if self.titolo != Some(c.fondo) { unsafe {
             let rgb = |c: Color32| c.r() as u32 | (c.g() as u32) << 8 | (c.b() as u32) << 16;
@@ -983,8 +1043,9 @@ impl Finestra {
         let l: Vec<Definizione> = self.installate().into_iter().filter(|d| if q.is_empty() { self.tra_le_app(&d.id) == self.app } else { format!("{} {}", self.tm(d, &d.nome), self.tm(d, &d.descrizione)).to_lowercase().contains(&q) }).collect();
         if l.is_empty() {
             let t = if !q.is_empty() { self.t("Nessun risultato tra le installate.") } else if self.app { self.t("Non hai ancora aggiunto nessuna app.") } else { self.t("Non hai ancora installato nessuna mod.") };
-            let mut va = false;
-            self.pannello(ui, |ui| { self.sotto(ui, t); if q.is_empty() { ui.add_space(8.); va = ui.add(self.primo(if self.app { self.t("Aggiungi") } else { self.t("Aggiungi o rimuovi") })).clicked(); } });
+            let (mut va, mut store) = (false, false);
+            self.pannello(ui, |ui| { self.sotto(ui, t); if q.is_empty() { ui.add_space(8.); ui.horizontal(|ui| { va = ui.add(self.primo(if self.app { self.t("Aggiungi") } else { self.t("Aggiungi o rimuovi") })).clicked(); store = ui.button(self.t("Visita lo store")).clicked(); }); } });
+            if store { self.apri_negozio(ui.ctx()) }
             if va { self.vai(if self.app { Pagina::Aggiungi } else { Pagina::Installa }) }
             return;
         }
@@ -1370,7 +1431,7 @@ impl Finestra {
     }
 
     fn aggiungi(&mut self, ui: &mut Ui) {
-        let (mut rileggi, mut cerca, mut strumenti, mut catalogo) = (false, None, false, false);
+        let (mut rileggi, mut cerca, mut strumenti, mut catalogo, mut agente) = (false, None, false, false, false);
         if let Some(f) = ui.ctx().input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())).filter(|f| !tema_png(f)) { self.dal_pc(ui.ctx(), f) }
         let mut link = std::mem::take(&mut self.link);
         self.pannello(ui, |ui| {
@@ -1401,7 +1462,10 @@ impl Finestra {
         if let Some(l) = cerca { match app::progetto(&l) { Some(p) => self.controlla(ui.ctx(), p, None), None => self.esito = Some((true, "Questo non è il link di un progetto GitHub.".into())) } }
         if rileggi { self.rileggi(ui.ctx()); match definition::sbagliata(&self.dati) { Some(e) => self.esito = Some((true, e)), None => self.vai(Pagina::Installa) } }
         self.pannello(ui, |ui| {
-            self.capitolo(ui, self.t("Crea una mod"));
+            ui.horizontal(|ui| {
+                self.capitolo(ui, self.t("Crea una mod"));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| agente = ui.button(self.t("Chiedi al tuo agente")).clicked());
+            });
             self.sotto(ui, self.t("Una mod è una cartella con un programma, un’immagine e il file mod.toml. RustyHub ne ricava il blocchetto e la pagina delle impostazioni."));
             ui.add_space(8.);
             if let Some(s) = self.strumenti {
@@ -1412,12 +1476,13 @@ impl Finestra {
         });
         if strumenti { self.installa_strumenti(ui.ctx()) }
         if catalogo { self.apri_negozio(ui.ctx()) }
+        if agente { self.chiedo_agente = true }
     }
 
     fn impostazioni(&mut self, ui: &mut Ui) {
         let c = self.col;
         let mut g = self.config.generali.clone();
-        let (mut va, mut avvio, mut chiudi) = (false, None, false);
+        let (mut va, mut store, mut avvio, mut chiudi) = (false, false, None, false);
         let mut premi = self.premi;
         if premi.is_some() { for e in ui.input_mut(|i| std::mem::take(&mut i.events)) {
             let Event::Key { key, physical_key, pressed: true, modifiers: m, .. } = e else { continue };
@@ -1438,7 +1503,7 @@ impl Finestra {
                 let n = LINGUE.iter().find(|l| l.0 == g.lingua).map_or("Italiano", |l| l.1);
                 ComboBox::from_id_salt("lingua").selected_text(n).show_ui(ui, |ui| for (k, n) in LINGUE { if ui.selectable_label(g.lingua == k, n).clicked() { g.lingua = k.into() } });
             });
-            self.riga(ui, false, self.t("Tue mod"), self.t("Aggiungi quelle che avevi lasciato fuori, o togline"), |ui| va = ui.button(self.t("Aggiungi o rimuovi")).clicked());
+            self.riga(ui, false, self.t("Tue mod"), self.t("Aggiungi quelle che avevi lasciato fuori, o togline"), |ui| { va = ui.button(self.t("Aggiungi o rimuovi")).clicked(); store = ui.button(self.t("Visita lo store")).clicked(); });
             self.riga(ui, false, self.t("Avvia con Windows"), self.t("Una sola voce di avvio per tutte le mod"), |ui| if self.sw(ui, self.avvio, self.t("Avvia con Windows")) { avvio = Some(!self.avvio) });
             self.riga(ui, false, self.t("Scorciatoia per aprire RustyHub"), premi.map_or("", |x| self.t(x)), |ui| {
                 let t = if premi.is_some() { self.t("Premi i tasti…") } else if g.scorciatoia.is_empty() { self.t("Scegli") } else { &g.scorciatoia };
@@ -1551,6 +1616,7 @@ impl Finestra {
         if rinnova { self.aggiorna_hub(ui.ctx()) }
         if ricarica { self.carica_sfondo(ui.ctx()) }
         if va { self.vai(Pagina::Installa) }
+        if store { self.apri_negozio(ui.ctx()) }
         if chiudi { self.chiudo = true; esci() }
         if let Some(si) = avvio { self.avvio = si; invia(DaFinestra::Avvio { si }) }
     }
@@ -1582,7 +1648,7 @@ impl eframe::App for Finestra {
             if casa { ui.add_space(4.); self.totale(ui) }
         });
         if self.occupo != self.occupate { self.occupate = self.occupo.clone(); ctx.request_repaint() }
-        if self.tema.is_some() { self.domanda_tema(&ctx) } else if matches!(self.resti, Some((_, false))) { self.domanda_resti(&ctx) } else { self.domanda_negozio(&ctx) }
+        if self.tema.is_some() { self.domanda_tema(&ctx) } else if matches!(self.resti, Some((_, false))) { self.domanda_resti(&ctx) } else if self.chiedo_avvio && self.collegata && self.config.generali.configurato { self.domanda_avvio(&ctx) } else if self.chiedo_agente { self.domanda_agente(&ctx) } else { self.domanda_negozio(&ctx) }
         self.prossima(&ctx);
         // While a colour is being dragged, don't save at every step
         if self.sporco && !ctx.input(|i| i.pointer.any_down()) { self.sporco = false; invia(DaFinestra::Generali { generali: self.config.generali.clone() }) }
@@ -1617,6 +1683,22 @@ fn ricolora(f: &ColorImage, c: Colori) -> ColorImage {
 #[cfg(test)]
 mod prove {
     use super::*;
+    /// With real programs: another one is left alone, ours is stopped, also with the name it has after an update.
+    #[test]
+    fn ferma_solo_il_nucleo() {
+        let d = std::env::temp_dir().join(format!("rustyhub-nucleo-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for f in ["hub.exe", "hub.exe.vecchio"] {
+            std::fs::copy(r"C:\Windows\System32\ping.exe", d.join(f)).unwrap();
+            let mut c = std::os::windows::process::CommandExt::creation_flags(std::process::Command::new(d.join(f)).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()), 0x0800_0000).spawn().unwrap();
+            let suo = app::percorso(c.id()).unwrap();
+            let mio = suo.trim_end_matches(".vecchio");
+            assert!(!ferma_nucleo(c.id(), r"c:\altro\hub.exe") && c.try_wait().unwrap().is_none(), "{f}");
+            assert!(ferma_nucleo(c.id(), mio), "{f}");
+            c.wait().unwrap();
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
     /// A real theme to look at: DOVE=file.png cargo test -p rustyhub tema_vero -- --ignored
     #[test]
     #[ignore]

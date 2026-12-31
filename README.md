@@ -4,14 +4,16 @@
 
 [![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/rustyhub/)
 
-### [⬇ Download RustyHub.exe](https://github.com/lKuroiKage/RustyHub/releases/latest/download/RustyHub-x86-64.exe)
+### [⬇ Download the installer](https://github.com/lKuroiKage/RustyHub/releases/latest/download/RustyHub-Setup.exe)
 
-One file for 64-bit Windows 11: open it and you're in. Nothing else to install.
+For 64-bit Windows 11. It installs just for you, without administrator rights, and you can remove it from the Windows settings like any other app.
+
+Rather not install it? [This single .exe](https://github.com/lKuroiKage/RustyHub/releases/latest/download/RustyHub-x86-64.exe) runs from any folder.
 
 Prefer the terminal? Paste this into PowerShell:
 
 ```powershell
-$d = "$env:LOCALAPPDATA\Programs\RustyHub"; mkdir $d -Force | Out-Null; curl.exe -fL -o "$d\rustyhub.exe" https://github.com/lKuroiKage/RustyHub/releases/latest/download/RustyHub-x86-64.exe; if ($?) { & "$d\rustyhub.exe" }
+$f = "$env:TEMP\RustyHub-Setup.exe"; curl.exe -fL -o $f https://github.com/lKuroiKage/RustyHub/releases/latest/download/RustyHub-Setup.exe; if ($?) { & $f }
 ```
 
 RustyHub isn't signed, so Windows may show a SmartScreen warning the first time. Checksums and a zip with everything are on the [releases page](https://github.com/lKuroiKage/RustyHub/releases/latest).
@@ -38,7 +40,7 @@ The wallpaper and the bar in this GIF are personal mods and don't come with Rust
 
 Never made a mod? RustyHub installs the tools for you: Rust, and Microsoft's build tools if they're missing. Start from the [template](template), a small working clock, and change it yourself.
 
-Prefer to describe it in words? Open a copy of the template in Claude Code, Gemini CLI, Codex, Cursor or another coding agent and say what you want. It comes with [instructions for agents](template/AGENTS.md): what to change, what to leave alone and how to test the mod.
+Prefer to describe it in words? Press **+**, then **Ask your agent** next to **Create a mod**: RustyHub saves one file to give to Claude Code, Codex, Gemini CLI, Cursor or another coding agent. It holds the template and the [instructions](template/AGENTS.md): what to change, what to leave alone and how to test the mod.
 
 A mod is a program, an icon and a `mod.toml` file. RustyHub turns that file into a tile and a settings page, so you never have to draw a window. The full guide is in [CREATE-A-MOD.md](CREATE-A-MOD.md).
 

@@ -9,7 +9,14 @@ const EN: &[(&str, &str)] = &[
     ("Togli la spunta a ciò che non ti serve. Le sue impostazioni restano salvate.", "Clear what you don’t need. Its settings are kept."),
     ("Tue mod", "Your Mods"), ("Obbligatorie", "Required"), ("Servono a far funzionare quello che hai scelto.", "These make your choices work."),
     ("Accende, spegne e sorveglia tutto il resto.", "Starts, stops and watches everything else."), ("Ponte Obsidian", "Obsidian bridge"), ("Fa parlare il Blocco timer con il tuo vault.", "Lets the Timer block talk to your vault."),
-    ("Annulla", "Cancel"), ("Installa", "Install"), ("Applica", "Apply"), ("1 scelta", "1 selected"), ("scelte", "selected"),
+    ("Sì", "Yes"), ("Vuoi far avviare RustyHub con Windows?", "Do you want RustyHub to start with Windows?"), ("Resta accanto all’orologio. Puoi cambiare idea dalle impostazioni.", "It stays next to the clock. You can change your mind in Settings."), ("Visita lo store", "Visit the store"),
+    ("Le tue app e mod in Rust, in un posto solo.", "Your Rust apps and mods, in one place."), ("Si installa solo per te, senza permessi di amministratore, in:", "It installs just for you, without administrator rights, in:"),
+    ("Chiedi al tuo agente", "Ask your agent"), ("Vuoi scaricare la guida per il tuo agente?", "Download the guide for your agent?"),
+    ("Un file solo con tutto quello che serve per creare una mod. Dallo a Claude Code, Codex, Gemini CLI, Cursor o simili e descrivi la mod che vuoi.", "A single file with everything needed to make a mod. Give it to Claude Code, Codex, Gemini CLI, Cursor or similar and describe the mod you want."),
+    ("Leggi il codice prima di accendere la mod: può fare tutto ciò che puoi fare tu.", "Read the code before you turn the mod on: it can do anything you can do."),
+    ("Vuoi installare RustyHub?", "Do you want to install RustyHub?"), ("RustyHub è installato, ma non si apre. Prova dal menu Start.", "RustyHub is installed but won’t open. Try from the Start menu."), ("Chiudi RustyHub e riprova.", "Close RustyHub and try again."),
+    ("Vuoi disinstallare RustyHub?", "Do you want to uninstall RustyHub?"), ("Le mod, le app aggiunte e le impostazioni restano qui:", "Your mods, added apps and settings stay here:"), ("RustyHub è stato disinstallato.", "RustyHub has been uninstalled."),
+    ("Annulla", "Cancel"), ("Installa", "Install"), ("Installata", "Installed"), ("Applica", "Apply"), ("1 scelta", "1 selected"), ("scelte", "selected"),
     ("github.com/autore/progetto", "github.com/author/project"), ("Da Rustyard", "From Rustyard"), ("Apri il catalogo", "Open the catalogue"), ("Il catalogo di programmi in Rust", "The catalogue of Rust programs"), ("Catalogo", "Store"), ("Apro il catalogo…", "Opening the store…"), ("Riprova", "Try again"),
     ("Tutte", "All"), ("Produttività", "Productivity"), ("Sistema", "System"), ("Sviluppo", "Development"), ("Terminale", "Terminal"), ("Giochi", "Games"), ("Stelle", "Stars"), ("Peso", "Size"), ("In coda…", "Waiting…"),
     ("Nessun programma. Prova col nome di quello che vuoi sostituire.", "No apps match. Try the name of the program you want to replace."), ("programmi da", "apps from"), ("Programmi da terminale", "Command-line tools"), ("Indietro", "Back"),
@@ -92,7 +99,7 @@ const EN: &[(&str, &str)] = &[
     ("Hai già l’ultima versione.", "You already have the latest version."),
     ("Non riesco a spostarla nel cestino.", "Couldn’t move it to the Recycle Bin."),
     ("Esportato.", "Exported."),
-    ("Importato.", "Imported."),
+    ("Importato. Le mod sono spente: accendi quelle di cui ti fidi.", "Imported. Mods are off: turn on the ones you trust."),
     ("Serve un file .exe, .msi o .zip.", "An .exe, .msi or .zip file is needed."),
     ("Questo non è il link di un progetto GitHub.", "This isn’t a GitHub project link."),
     ("Preparo il file…", "Preparing the file…"),
@@ -130,13 +137,13 @@ mod prove {
     /// Every text passed to t("…") in the window must have a translation.
     #[test]
     fn niente_testi_dimenticati() {
-        let codice = concat!(include_str!("store.rs"), include_str!("window.rs"));
+        let codice = concat!(include_str!("store.rs"), include_str!("setup.rs"), include_str!("window.rs"));
         for p in codice.split(".t(\"").skip(1) {
             let t = p.split('"').next().unwrap();
             assert!(super::EN.iter().any(|x| x.0 == t) || ["RustyHub", "CPU", "GPU"].contains(&t), "manca la traduzione di {t:?}");
         }
         // the notices of app and backup are whole sentences in quotes
-        for file in [include_str!("app.rs"), include_str!("self_update.rs"), include_str!("backup.rs"), include_str!("catalog.rs"), codice] {
+        for file in [include_str!("app.rs"), include_str!("install.rs"), include_str!("self_update.rs"), include_str!("backup.rs"), include_str!("catalog.rs"), codice] {
             for t in file.split("#[cfg(test)]").next().unwrap().lines().filter(|r| !r.trim_start().starts_with("//")).flat_map(|r| r.split('"').skip(1).step_by(2)) {
                 if t.contains(' ') && t.ends_with(['.', '…']) && !t.contains('{') { assert!(super::EN.iter().any(|x| x.0 == t), "manca la traduzione di {t:?}") }
             }

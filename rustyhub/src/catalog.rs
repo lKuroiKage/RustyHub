@@ -17,11 +17,13 @@ pub struct Voce {
 #[derive(Default)]
 pub struct Catalogo { pub voci: Vec<Voce>, ritirate: Vec<(String, String)> } // app and version, empty if it applies to all
 
+/// The one from last time, without asking the network.
+pub fn salvato(dati: &Path) -> Option<Catalogo> { leggi(&std::fs::read(dati.join("negozio").join("indice.json")).ok()?) }
 /// If it hasn't changed, or the network is missing, the previous one is used.
 pub fn carica(dati: &Path) -> Esito<Catalogo> {
     let d = dati.join("negozio");
     let (indice, segno) = (d.join("indice.json"), d.join("versione.txt"));
-    let prima = std::fs::read(&indice).ok().and_then(|b| leggi(&b));
+    let prima = salvato(dati);
     let etag = if prima.is_some() { std::fs::read_to_string(&segno).unwrap_or_default() } else { String::new() };
     match app::chiedi(INDICE, 64 << 20, Some(&etag), |_| {}) {
         Ok(Some((b, nuovo))) => {
@@ -96,6 +98,8 @@ impl Voce {
     pub fn pagina(&self) -> String { format!("{PAGINE}{}/", self.id) }
     /// Is it this one, among the added apps?
     pub fn stessa(&self, a: &AppScelta) -> bool { a.notizie.catalogo == self.pagina() || app::suo_progetto(a).eq_ignore_ascii_case(&self.progetto) }
+    /// RustyHub itself, which is in the catalogue too.
+    pub fn siamo_noi(&self) -> bool { self.progetto.eq_ignore_ascii_case(crate::self_update::PROGETTO) }
     /// How well it matches the search words, already lowercase. Zero if one is missing.
     pub fn punti(&self, parole: &[&str]) -> u32 {
         let (n, d, r) = (self.nome.to_lowercase(), self.descrizione.to_lowercase(), self.sostituisce.join(" ").to_lowercase());
@@ -120,11 +124,8 @@ impl Voce {
     /// Just the file, in the Downloads folder, without opening it.
     pub fn salva(&self, avanza: impl Fn(u64)) -> Esito<PathBuf> {
         let b = app::scarica_giusto(&self.proposta(&self.id), avanza)?;
-        let d = downloads::cartella().ok_or("Non riesco a scrivere sul disco.")?;
         let n = Path::new(&self.file).file_name().ok_or("Rustyard ha dato una risposta inattesa.")?;
-        let n = Path::new(n);
-        let (base, est) = (n.file_stem().unwrap_or_default().to_string_lossy(), n.extension().unwrap_or_default().to_string_lossy());
-        let f = std::iter::once(d.join(n)).chain((1..).map(|i| d.join(format!("{base} ({i}).{est}")))).find(|f| !f.exists()).unwrap();
+        let f = downloads::libero(&n.to_string_lossy()).ok_or("Non riesco a scrivere sul disco.")?;
         std::fs::write(&f, b).map_err(app::disco)?;
         // as a browser does: this way Windows knows it comes from the Internet
         let _ = std::fs::write(format!("{}:Zone.Identifier", f.display()), format!("[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl={}\r\nHostUrl={}\r\n", self.pagina(), self.indirizzo));
@@ -172,6 +173,24 @@ mod prove {
         assert_eq!(v.sostituisce, ["VS Code", "Altro"]);
         assert!(v.punti(&["vscode"]) > 0 && v.punti(&["cos"]) > v.punti(&["vscode"]) && v.punti(&["cos", "zzz"]) == 0);
         for (m, n, si) in [("a-*.exe", "A-1.exe", true), ("a-*-x.exe", "a-x.exe", false), ("a.exe", "a.exe", true), ("a*b*c", "a1b2c", true), ("a*b*c", "a1c", false)] { assert_eq!(combacia(m, n), si, "{m} {n}") }
+    }
+    #[test]
+    fn riconosce_se_stesso() {
+        let noi = |r: &str| lista(vec![voce(json!({ "repository": r }), &["c-setup.exe"])], json!([])).pop().unwrap().siamo_noi();
+        assert!(noi("https://github.com/lKuroiKage/RustyHub") && noi("https://github.com/lkuroikage/rustyhub"));
+        assert!(!noi("https://github.com/altri/RustyHub"));
+    }
+    #[test]
+    fn rilegge_il_salvato() {
+        let d = std::env::temp_dir().join(format!("rustyhub-salvato-{}", std::process::id()));
+        assert!(salvato(&d).is_none());
+        std::fs::create_dir_all(d.join("negozio")).unwrap();
+        let scrivi = |t: &str| std::fs::write(d.join("negozio").join("indice.json"), t).unwrap();
+        scrivi("{ half a fi");
+        assert!(salvato(&d).is_none());
+        scrivi(&json!({ "apps": [voce(json!({}), &["c-setup.exe"])], "blocked": [], "incumbents": [] }).to_string());
+        assert_eq!(salvato(&d).unwrap().voci.len(), 1);
+        std::fs::remove_dir_all(d).unwrap();
     }
     /// The real catalogue: cargo test -p rustyhub catalogo_vero -- --ignored --nocapture
     #[test]
