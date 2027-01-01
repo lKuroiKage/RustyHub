@@ -20,7 +20,13 @@ fn di_tutti(dati: &Path) -> Posto {
     Posto { start: d.join(r"Microsoft\Windows\Start Menu\Programs"), via: d.join(r"RustyHub\Start") }
 }
 
-fn chiave(p: &str) -> String { p.replace('/', "\\").to_lowercase() }
+/// The same program is always written the same way: Windows also has short names, such as RUNNER~1, and shortcuts use the long ones.
+fn chiave(p: &str) -> String {
+    let p = p.replace('/', "\\");
+    let mut b = [0u16; 1024];
+    let n = if p.contains('~') { unsafe { windows::Win32::Storage::FileSystem::GetLongPathNameW(&HSTRING::from(&p), Some(&mut b)) as usize } } else { 0 };
+    if n > 0 && n < b.len() { String::from_utf16_lossy(&b[..n]).to_lowercase() } else { p.to_lowercase() }
+}
 /// The program a shortcut opens.
 fn bersaglio(f: &Path) -> Option<String> { unsafe {
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
