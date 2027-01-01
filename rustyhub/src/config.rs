@@ -27,6 +27,8 @@ impl From<serde_json::Value> for Stile {
 pub struct Generali {
     pub lingua: String,
     pub palette: [String; 5], // dark, main, light, grey, background
+    #[serde(skip_serializing_if = "Option::is_none")] pub palette_mia: Option<[String; 5]>, // the one made by hand: stays while trying the others
+    pub editor: String,       // the program that opens the code of a mod, empty for the suggested one
     pub sfondo: String,       // empty: the included one
     pub ricolora: bool,
     pub sfondo_pixel: bool,
@@ -39,15 +41,25 @@ pub struct Generali {
     pub ignorate: BTreeMap<String, String>, // dismissed notices: app and version
     pub configurato: bool, // the first setup is done
     pub avvio_chiesto: bool, // already asked whether to start with Windows
+    #[serde(skip_serializing_if = "Option::is_none")] pub in_start: Option<bool>, // whether apps keep their icon in the Start menu. None: settings from before this choice existed
+    pub start_detto: [bool; 2], // the explanation isn't wanted any more: for one app, for all
+    pub novita: String,      // the version whose news were already shown
 }
 impl Generali {
+    /// The two themes offered at the first start: true for the one made of pixels. None if it was changed by hand.
+    pub fn a_pixel(&self) -> Option<bool> { match (self.icone, self.sfondo_pixel) { (Stile::Pixel, true) => Some(true), (Stile::Cubik, false) => Some(false), _ => None } }
+    /// Pixels look right with a sky that moves. The other theme leaves the sky as it is.
+    pub fn scegli_tema(&mut self, pixel: bool) {
+        (self.icone, self.sfondo_pixel) = (if pixel { Stile::Pixel } else { Stile::Cubik }, pixel);
+        self.cielo |= pixel;
+    }
     /// The background needs the palette's colours: with Rust, RustyHub's already has them.
     pub fn da_ricolorare(&self) -> bool { self.ricolora && self.palette != PALETTE[0].1 }
     /// The background has the palette's colours, not its own.
     pub fn con_palette(&self) -> bool { self.da_ricolorare() || self.sfondo.is_empty() && self.palette == PALETTE[0].1 }
 }
 impl Default for Generali {
-    fn default() -> Self { Generali { lingua: "it".into(), palette: PALETTE[0].1.map(String::from), sfondo: String::new(), ricolora: true, sfondo_pixel: false, cielo: true, icone: Stile::Cubik, elenco: false, scorciatoia: String::new(), aggiornamenti: true, da_solo: false, ignorate: BTreeMap::new(), configurato: false, avvio_chiesto: false } }
+    fn default() -> Self { Generali { lingua: "it".into(), palette: PALETTE[0].1.map(String::from), palette_mia: None, editor: String::new(), sfondo: String::new(), ricolora: true, sfondo_pixel: false, cielo: true, icone: Stile::Cubik, elenco: false, scorciatoia: String::new(), aggiornamenti: true, da_solo: false, ignorate: BTreeMap::new(), configurato: false, avvio_chiesto: false, in_start: None, start_detto: [false; 2], novita: String::new() } }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
@@ -80,6 +92,8 @@ pub struct AppScelta {
     pub notizie: Notizie,
     pub ruolo: String, // what it replaces, for example "File Explorer"
     #[serde(skip_serializing_if = "Option::is_none")] pub come_mod: Option<ComeMod>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")] pub nelle_nascoste: bool, // its own icon stays in the hidden tray
+    #[serde(skip_serializing_if = "Option::is_none")] pub in_start: Option<bool>, // whether its icon stays in the Start menu. None: as in Settings
     pub exe: String, // relative to its folder in `app`, or complete for a program on the PC
 }
 
@@ -93,6 +107,15 @@ pub fn dati() -> PathBuf {
 }
 
 impl Config {
+    /// Whether this app's icon stays in the Start menu.
+    pub fn in_start(&self, a: &AppScelta) -> bool { a.in_start.or(self.generali.in_start).unwrap_or(false) }
+    /// Updating RustyHub must not make icons disappear: the apps already here keep theirs, new ones follow the setting.
+    pub fn prima_di_start(&mut self) -> bool {
+        if self.generali.in_start.is_some() { return false }
+        for a in self.app.values_mut() { a.in_start.get_or_insert(true); }
+        self.generali.in_start = Some(false);
+        true
+    }
     pub fn leggi(cartella: &Path) -> Config {
         let f = cartella.join("impostazioni.json");
         let Ok(t) = std::fs::read_to_string(&f) else { return Config { generali: Generali { lingua: crate::language::di_windows().into(), ..Default::default() }, ..Default::default() } };
@@ -130,6 +153,8 @@ pub enum DaFinestra {
     Imposta { id: String, chiave: String, valore: Value },
     Azione { id: String, nome: String },
     Installa { id: Vec<String> },
+    /// Its files are in the Recycle Bin: forget it.
+    Elimina { id: String },
     Generali { generali: Generali },
     Avvio { si: bool },
     /// Adds or updates an app; without data it removes it.
@@ -147,6 +172,17 @@ pub enum DaFinestra {
 #[cfg(test)]
 mod prove {
     use super::*;
+    #[test]
+    fn temi_del_primo_avvio() {
+        let mut g = Generali { cielo: false, ..Default::default() };
+        assert_eq!(g.a_pixel(), Some(false));
+        g.scegli_tema(true);
+        assert_eq!((g.a_pixel(), g.cielo), (Some(true), true));
+        g.scegli_tema(false);
+        assert_eq!((g.a_pixel(), g.cielo), (Some(false), true));
+        g.sfondo_pixel = true;
+        assert_eq!(g.a_pixel(), None);
+    }
     #[test]
     fn stile_delle_icone() {
         let g = |x: &str| serde_json::from_str::<Generali>(x).unwrap().icone;

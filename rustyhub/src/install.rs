@@ -35,7 +35,7 @@ fn scrivi(p: &Path, b: &[u8]) -> std::io::Result<()> {
     std::fs::write(&nuovo, b)?;
     std::fs::rename(nuovo, p)
 }
-fn collega(p: &Path, dove: &Path) -> Result<()> { unsafe {
+pub fn collega(p: &Path, dove: &Path) -> Result<()> { unsafe {
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
     l.SetPath(&HSTRING::from(p))?;
@@ -80,6 +80,8 @@ pub fn disinstalla() {
     let t = |s| traduci(&l, s).to_string();
     if !messaggio(&format!("{}\n\n{}\n{}", t("Vuoi disinstallare RustyHub?"), t("Le mod, le app aggiunte e le impostazioni restano qui:"), dati().display()), MB_YESNO | MB_ICONQUESTION) { return }
     if let Err(e) = ferma() { messaggio(&t(&e), MB_ICONERROR); return }
+    // the icons taken out of Start go back while there is still a program that can do it
+    crate::start_menu::rimetti_tutto(&dati(), &Config::leggi(&dati()));
     let p = programma();
     // a running program can't be deleted, but it can be moved: Windows empties that folder by itself
     if p.is_file() && std::fs::rename(&p, std::env::temp_dir().join(format!("rustyhub-{}.exe", std::process::id()))).is_err() { messaggio(&t(DISCO), MB_ICONERROR); return }

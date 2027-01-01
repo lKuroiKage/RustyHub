@@ -103,6 +103,20 @@ impl Finestra {
         if self.nuove.contains_key(&k) && self.lavoro.is_none() { b.push((Gesto::Aggiorna, "")) }
         (format!("app:{k}"), self.larghi(ui, b))
     }
+    /// Well-known apps for customizing Windows, as they look with the chosen icons. Without the catalogue there are none.
+    pub fn icone_note(&mut self, ui: &Ui, mut o: Pos2, fine: f32) {
+        self.carica_negozio(ui.ctx());
+        let Some(cat) = self.vetrina.catalogo.take() else { return };
+        for id in ["seelen-ui", "glazewm", "winrust", "frame-rust", "muelle"] {
+            let Some(v) = cat.voci.iter().find(|v| v.id == id) else { continue };
+            if o.x + 18. > fine { break }
+            let z = Rect::from_center_size(o, vec2(36., 36.));
+            self.mostra_icona(ui.painter(), v, z);
+            ui.interact(z, ui.scope_id().with(("nota", id)), Sense::hover()).on_hover_text(&v.nome);
+            o.x += 46.;
+        }
+        self.vetrina.catalogo = Some(cat);
+    }
     fn mostra_icona(&mut self, p: &Painter, v: &Voce, z: Rect) {
         if self.vetrina.icone.insert(v.id.clone()) { let _ = self.chiedo_icona.send((v.clone(), self.stile)); }
         let k = chiave(&v.id);
@@ -292,7 +306,7 @@ impl Finestra {
         let Some(v) = self.vetrina.catalogo.as_ref().and_then(|c| c.voci.iter().find(|v| v.id == id)) else { self.vetrina.confermo = None; return };
         let c = self.col;
         let r = Modal::new(Id::unique("domanda-negozio")).frame(Frame::new().fill(c.tessera).stroke(Stroke::new(1., c.linea)).corner_radius(16).inner_margin(24)).show(ctx, |ui| {
-            ui.set_width(440.);
+            ui.set_width((ui.ctx().content_rect().width() - 90.).min(440.));
             ui.label(RichText::new(format!("{} {}?", self.t("Installare"), v.nome)).font(grasso(18.)));
             ui.add_space(8.);
             self.sotto(ui, if v.vulnerabile { self.t("Questa versione usa componenti con vulnerabilità note.") } else { self.t("Progetto nuovo: lo usano ancora in pochi.") });

@@ -11,10 +11,13 @@ mod install;
 mod definition;
 mod window;
 mod language;
+mod news;
+mod projects;
 mod core;
 mod pixels;
 mod icons;
 mod self_update;
+mod start_menu;
 mod catalog;
 mod downloads;
 mod hotkeys;
@@ -25,9 +28,10 @@ mod tray;
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--finestra") => return window::apri(),
+        Some("--start") => std::process::exit(start_menu::aiutante(&std::env::args().skip(2).collect::<Vec<_>>())),
         Some("--uninstall") => return install::disinstalla(),
         Some("--version" | "-V") => return scrivi(concat!("rustyhub ", env!("CARGO_PKG_VERSION"))),
-        Some("--help" | "-h") => return scrivi("RustyHub: a dashboard for your Rust apps and mods.\n\nUsage: rustyhub [--version | --help | --uninstall]\n\nWithout options it starts next to the clock."),
+        Some("--help" | "-h") => return scrivi("RustyHub: a dashboard for your Rust apps and mods.\n\nUsage: rustyhub [--version | --help | --uninstall]\n\nWithout options it starts in the hidden tray."),
         _ => {}
     }
     if std::env::current_exe().is_ok_and(|e| install::da_installatore(&e)) { return window::installatore() }

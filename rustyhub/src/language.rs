@@ -5,11 +5,17 @@ const EN: &[(&str, &str)] = &[
     ("Mod", "Mods"), ("App", "Apps"), ("Accesa", "On"), ("Spenta", "Off"), ("Si accende…", "Starting…"), ("Da sistemare", "Needs attention"), ("Bloccata", "Frozen"),
     ("Memoria", "Memory"), ("CPU nell’ultimo minuto", "CPU over the last minute"), ("Nome", "Name"), ("Totale", "Total"),
     ("Nessun risultato tra le installate.", "No installed items match."), ("Non hai ancora installato nessuna mod.", "You haven’t installed any mods yet."),
-    ("Aggiungi o rimuovi", "Add or remove"), ("Cosa vuoi installare?", "What do you want to install?"), ("Scegli da dove partire. Potrai cambiare idea dalle impostazioni.", "Choose where to start. You can change your mind in Settings."),
+    ("Cosa vuoi installare?", "What do you want to install?"), ("Scegli da dove partire. Potrai cambiare idea dalle impostazioni.", "Choose where to start. You can change your mind in Settings."),
     ("Togli la spunta a ciò che non ti serve. Le sue impostazioni restano salvate.", "Clear what you don’t need. Its settings are kept."),
     ("Tue mod", "Your Mods"), ("Obbligatorie", "Required"), ("Servono a far funzionare quello che hai scelto.", "These make your choices work."),
     ("Accende, spegne e sorveglia tutto il resto.", "Starts, stops and watches everything else."), ("Ponte Obsidian", "Obsidian bridge"), ("Fa parlare il Blocco timer con il tuo vault.", "Lets the Timer block talk to your vault."),
-    ("Sì", "Yes"), ("Vuoi far avviare RustyHub con Windows?", "Do you want RustyHub to start with Windows?"), ("Resta accanto all’orologio. Puoi cambiare idea dalle impostazioni.", "It stays next to the clock. You can change your mind in Settings."), ("Visita lo store", "Visit the store"),
+    ("Sì", "Yes"), ("Vuoi far avviare RustyHub con Windows?", "Do you want RustyHub to start with Windows?"), ("Resta tra le icone nascoste. Puoi cambiare tutto dalle impostazioni.", "It stays in the hidden tray. You can change all of this in Settings."), ("Scegli un tema", "Pick a theme"), ("Visita lo store", "Visit the store"),
+    ("Mostra nelle icone nascoste", "Show in hidden tray"), ("Spento, per quest’app basta l’icona di RustyHub", "When off, RustyHub’s icon is enough for this app"), ("Attivalo solo se ti serve davvero quest’app nelle icone nascoste.", "Turn it on only if you really need this app in the hidden tray."), ("Attiva", "Turn on"),
+    ("Cerca nel PC", "Search this PC"), ("App che hai già", "Apps you already have"), ("Trova le app in Rust installate su questo PC e le porta in RustyHub, senza riscaricarle", "Finds the Rust apps installed on this PC and brings them into RustyHub, with no new download"),
+    ("Cerco le tue app in Rust…", "Looking for your Rust apps…"), ("Confronto i programmi di questo PC con il catalogo di Rustyard. L’elenco resta sul tuo PC.", "Comparing the programs on this PC with the Rustyard catalog. The list stays on your PC."),
+    ("Quali vuoi portare in RustyHub?", "Which ones do you want in RustyHub?"), ("Attenzione: spariranno dalle icone nascoste. Potrai toglierle da RustyHub quando vuoi, senza disinstallarle.", "Heads up: they will disappear from the hidden tray. You can remove them from RustyHub whenever you want, without uninstalling them."),
+    ("Non ho trovato altre app", "No other apps found"), ("Cerco solo quelle che sono su Rustyard. Le altre puoi aggiungerle a mano, con il loro .exe.", "Only apps listed on Rustyard are found. You can add the others yourself, with their .exe."),
+    ("Ha lo stesso nome: controlla che sia lei", "Same name: check it’s the right one"), ("Aggiunte.", "Added."), ("Cartella", "Folder"), ("Quelle con il percorso sono portatili: apri la cartella, controlla che sia quella giusta e mettile la spunta.", "The ones with a path are portable: open the folder, check it’s the right one and tick it."), ("Ricerca non riuscita", "Search failed"),
     ("Le tue app e mod in Rust, in un posto solo.", "Your Rust apps and mods, in one place."), ("Si installa solo per te, senza permessi di amministratore, in:", "It installs just for you, without administrator rights, in:"),
     ("Cosa vuoi importare?", "What do you want to import?"), ("Quello che hai già resta. Le app che mancano si installano una alla volta.", "What you already have stays. Missing apps are installed one at a time."),
     ("Impostazioni di RustyHub", "RustyHub’s settings"), ("Lingua, tema e scorciatoia, al posto di quelle di adesso", "Language, theme and shortcut, instead of the current ones"),
@@ -29,8 +35,34 @@ const EN: &[(&str, &str)] = &[
     ("Installare", "Install"), ("Installalo solo se ti fidi di chi l’ha fatto.", "Install it only if you trust who made it."), ("L’installazione non è stata completata.", "The installation didn’t finish."),
     ("Non riesco a collegarmi a Rustyard. Controlla la connessione.", "Can’t reach Rustyard. Check your connection."), ("Rustyard ha dato una risposta inattesa.", "Rustyard gave an unexpected answer."), ("Rustyard ha ritirato questa versione perché non è sicura. Resta quella che hai.", "Rustyard withdrew this version because it isn’t safe. You keep the one you have."),
     ("Una mod che hai già", "A mod you already have"), ("Metti la sua cartella qui dentro, poi premi Rileggi", "Put its folder in here, then press Refresh"), ("Apri la cartella", "Open the folder"), ("Rileggi", "Refresh"),
+    ("Vuoi scaricare gli strumenti per creare mod?", "Download the tools for making mods?"), ("rustup-init.exe, 12 MB, da rust-lang.org: è l’installatore ufficiale di Rust. RustyHub ne controlla l’impronta e lo apre.", "rustup-init.exe, 12 MB, from rust-lang.org: it’s the official Rust installer. RustyHub checks its checksum and opens it."), ("Ti proporrà lui gli strumenti C++ di Microsoft: servono, e occupano alcuni GB.", "It will offer Microsoft’s C++ build tools: you need them, and they take a few GB."),
+    ("Mostra in Start", "Show in Start"), ("Spento, l’app si apre da RustyHub. L’icona torna in Start se togli l’app o RustyHub", "When off, open the app from RustyHub. Its icon goes back to Start if you remove the app or RustyHub"),
+    ("Mostra le app in Start", "Show apps in Start"), ("Spento, le app che aggiungi a RustyHub non hanno l’icona anche nel menu Start", "When off, apps you add to RustyHub don’t have an icon in the Start menu too"),
+    ("Mostrare l’app in Start?", "Show the app in Start?"), ("Togliere l’app da Start?", "Take the app out of Start?"), ("Mostrare le app in Start?", "Show apps in Start?"), ("Togliere le app da Start?", "Take apps out of Start?"),
+    ("L’icona torna nel menu Start, e resta anche in RustyHub.", "The icon goes back to the Start menu, and stays in RustyHub too."), ("Sparisce solo l’icona nel menu Start. L’app resta installata e la apri da RustyHub.", "Only the icon in the Start menu goes away. The app stays installed, and you open it from RustyHub."),
+    ("Vale per tutte le app che hai in RustyHub e per quelle che aggiungerai.", "This is for all the apps you have in RustyHub and the ones you’ll add."), ("Non mostrare più", "Don’t show again"), ("Mostra", "Show"), ("Togli", "Take out"),
+    ("Senza il permesso di amministratore le icone in Start restano come prima.", "Without administrator permission, the icons in Start stay as they were."), ("Per rimettere le icone in Start serve il permesso di amministratore. Vuoi riprovare?", "Putting the icons back in Start needs administrator permission. Try again?"),
+    ("Le tue mod", "Your mods"), ("Crea", "Create"), ("Scrivila tu, oppure falla fare a un’AI", "Write it yourself, or have an AI do it"), ("Scegli quali usare", "Choose which to use"),
+    ("Progetto tuo, già in RustyHub", "Your project, already in RustyHub"), ("Progetto tuo, non ancora in RustyHub", "Your project, not in RustyHub yet"), ("Prova in RustyHub", "Try in RustyHub"), ("Modifica il codice", "Edit code"),
+    ("Ancora nessuna. Creane una, o trascina qui quella che hai già.", "None yet. Create one, or drag one you already have here."), ("Per scriverle", "To write them"), ("Editor del codice", "Code editor"),
+    ("Ti consigliamo RSCode: è come Visual Studio Code, rifatto in Rust", "We suggest RSCode: it’s like Visual Studio Code, rebuilt in Rust"), ("Scegli un .exe", "Choose an .exe"), ("Scarica RSCode", "Get RSCode"),
+    ("Una guida per Claude Code, Codex e simili: la mod la scrive lui", "A guide for Claude Code, Codex and the like: it writes the mod"), ("Una guida per Claude Code, Codex e simili", "A guide for Claude Code, Codex and the like"), ("Scarica la guida", "Get the guide"), ("Oppure falla fare a un’AI", "Or have an AI make it"),
+    ("L’editor non si apre. Scegline un altro qui sotto.", "The editor won’t open. Choose another one below."), ("Prima servono gli strumenti per creare mod: installali qui sotto.", "You need the tools for making mods first: install them below."),
+    ("Compilo la mod. La prima volta ci mette di più…", "Building the mod. The first time takes longer…"), ("La mod è in RustyHub, accesa.", "The mod is in RustyHub, turned on."),
+    ("Prepara una cartella con tutto il necessario: una mod che funziona già, un orologio, da trasformare nella tua.", "Makes a folder with everything you need: a mod that already works, a clock, to turn into yours."),
+    ("Elimina la mod", "Delete mod"), ("Vuoi eliminare", "Delete"), ("La mod si spegne ed esce da RustyHub. Nel Cestino va anche la cartella del progetto, col codice.", "The mod turns off and leaves RustyHub. Its project folder goes to the Recycle Bin too, code included."), ("La cartella del progetto va nel Cestino, col codice.", "The project folder goes to the Recycle Bin, code included."), ("La mod si spegne ed esce da RustyHub. La sua cartella va nel Cestino.", "The mod turns off and leaves RustyHub. Its folder goes to the Recycle Bin."),
+    ("Se cambi idea la riprendi da lì, ma le impostazioni scelte in RustyHub si perdono.", "You can get it back from there, but the settings you chose in RustyHub are lost."), ("Se cambi idea la riprendi da lì.", "You can get it back from there."), ("Sposto nel cestino…", "Moving to the Recycle Bin…"), ("La mod è nel Cestino.", "The mod is in the Recycle Bin."), ("Un altro programma sta usando la cartella del progetto. Chiudilo e riprova.", "Another program is using the project folder. Close it and try again."),
+    ("Icona", "Icon"), ("Meglio con lo sfondo trasparente. Puoi anche trascinarla qui", "Best with a transparent background. You can also drag it here"), ("Usa come icona", "Use as icon"), ("Un .svg, .png, .jpg, .webp, .bmp o .ico", "An .svg, .png, .jpg, .webp, .bmp or .ico file"), ("Non riesco a usare questa immagine come icona. Prova con un .svg o un .png.", "Can’t use this image as an icon. Try an .svg or a .png."),
+    ("Cosa deve fare", "What it should do"), ("Crea il progetto", "Create project"), ("Mod creata. Scrivi il codice, poi premi Prova in RustyHub.", "Mod created. Write the code, then press Try in RustyHub."),
+    ("Con cosa vuoi scrivere il codice?", "What do you want to write the code with?"), ("Ti consigliamo RSCode: è come Visual Studio Code, rifatto in Rust. Lo scarichi dallo store di RustyHub.", "We suggest RSCode: it’s like Visual Studio Code, rebuilt in Rust. You get it from RustyHub’s store."), ("Se usi già un altro editor, scegli il suo .exe.", "If you already use another editor, choose its .exe."),
+    ("Vuoi installare questa mod?", "Install this mod?"), ("Vuoi avviare questo installatore?", "Run this installer?"), ("Vuoi aggiungere quest’app?", "Add this app?"), ("Avvia", "Run"),
+    ("Ce l’hai già: questa prende il suo posto. Le impostazioni restano.", "You already have it: this one takes its place. Its settings stay."), ("È un programma vero e può fare tutto ciò che puoi fare tu. Aggiungilo solo se ti fidi di chi l’ha fatto.", "It’s a real program and can do anything you can do. Add it only if you trust who made it."),
+    ("Usa questo tema", "Use this theme"), ("Aggiungi una mod o un’app", "Add a mod or an app"), ("Un .exe, .msi o .zip, oppure la cartella di una mod", "An .exe, .msi or .zip file, or a mod’s folder"),
+    ("Le istruzioni per l’agente (AGENTS.md)", "The instructions for the agent (AGENTS.md)"), ("Una mod completa da cui partire", "A complete mod to start from"), ("Tutto quello che una mod può fare", "Everything a mod can do"),
+    ("Dai un nome alla mod.", "Give the mod a name."), ("C’è già una mod con questo nome.", "There’s already a mod with this name."), ("La compilazione non è riuscita: leggi build-log.txt nella cartella.", "The build failed: read build-log.txt in the folder."),
+    ("In mod.toml, program dev’essere il nome in Cargo.toml più .exe.", "In mod.toml, program must be the name in Cargo.toml plus .exe."), ("La mod è ancora accesa. Spegnila e riprova.", "The mod is still on. Turn it off and try again."), ("Questa mod non è ancora compilata: manca il suo .exe.", "This mod isn’t built yet: its .exe is missing."), ("Non riesco a copiare la mod. Se è accesa, spegnila e riprova.", "Can’t copy the mod. If it’s on, turn it off and try again."), ("In questa cartella non c’è una mod: manca mod.toml.", "There’s no mod in this folder: mod.toml is missing."),
     ("Crea una mod", "Create a mod"), ("Una mod è una cartella con un programma, un’immagine e il file mod.toml. RustyHub ne ricava il blocchetto e la pagina delle impostazioni.", "A mod is a folder with a program, an image and a mod.toml file. RustyHub builds its tile and settings page from them."),
-    ("Colori", "Colours"), ("Palette", "Palette"), ("Personalizzato", "Custom"),
+    ("Colori", "Colours"), ("Palette", "Palette"), ("Personalizzato", "Custom"), ("Personalizzata", "Custom"), ("Opzioni dello sfondo", "Background options"),
     ("Ruggine", "Rust"), ("Grafite", "Graphite"), ("Bosco", "Forest"), ("Ghiaccio", "Ice"), ("Viola", "Purple"),
     ("Scuro", "Dark"), ("Principale", "Main"), ("Chiaro", "Light"), ("Grigio", "Grey"), ("Fondo", "Background"),
     ("Sfondo", "Background image"), ("Immagine", "Image"), ("Una qualsiasi, meglio se scura, oppure un tema. I temi si possono anche trascinare qui", "Any picture, ideally a dark one, or a theme. You can also drag themes here"), ("Ripristina", "Reset"), ("Scegli un’immagine", "Choose an image"),
@@ -39,7 +71,7 @@ const EN: &[(&str, &str)] = &[
     ("Sposta nel cestino", "Move to Recycle Bin"), ("Non ora", "Not now"),
     ("Chiudi RustyHub", "Close RustyHub"), ("Chiudo…", "Closing…"), ("Spegne tutte le mod. Funziona anche se qualcosa si è bloccato", "Turns off all mods. Works even if something has frozen"),
     ("Cerca informazioni", "Find info"), ("Cerco le informazioni…", "Looking for info…"), ("Rustyard non conosce questa app.", "Rustyard doesn’t know this app."), ("Sito", "Website"), ("Scaricato da", "Downloaded from"), ("Pagina su Rustyard", "Rustyard page"), ("stelle", "stars"),
-    ("Generali", "General"), ("Lingua", "Language"), ("Aggiungi quelle che avevi lasciato fuori, o togline", "Add ones you left out, or remove some"),
+    ("Generali", "General"), ("Lingua", "Language"), ("Apri la cartella, continua a scriverle o scegli quali usare", "Open the folder, keep writing them or choose which to use"), ("Gestisci", "Manage"),
     ("Avvia con Windows", "Start with Windows"), ("Una sola voce di avvio per tutte le mod", "One startup entry for all mods"),
     ("Dove stanno le impostazioni", "Where settings are kept"), ("Versione", "Version"), ("Non affiliato alla Rust Foundation", "Not affiliated with the Rust Foundation"),
     ("Riavvia", "Restart"), ("Scegli…", "Choose…"), ("Nessuno scelto", "None chosen"), ("Automatico", "Automatic"), ("Questa mod non ha impostazioni.", "This mod has no settings."),
@@ -49,7 +81,7 @@ const EN: &[(&str, &str)] = &[
     ("Pagina GitHub del progetto", "The project’s GitHub page"),
     ("Controlla", "Check"),
     ("Dal computer", "From this PC"),
-    ("Un file .exe, .msi o .zip, oppure trascinalo in questa pagina", "An .exe, .msi or .zip file, or drag it onto this page"),
+    ("Un file .exe, .msi o .zip, oppure trascinalo nella finestra", "An .exe, .msi or .zip file, or drag it onto the window"),
     ("Scegli un file", "Choose a file"),
     ("App consigliate", "Suggested apps"),
     ("Già aggiunta", "Already added"),
@@ -94,6 +126,7 @@ const EN: &[(&str, &str)] = &[
     ("Non risulta scritto principalmente in Rust.", "It doesn’t appear to be written mainly in Rust."),
     ("Scarica e aggiungi", "Download and add"),
     ("Scarica e aggiorna", "Download and update"),
+    ("Mod e app", "Mods and apps"), ("3 app trovate", "3 apps found"),
     ("Porta tutto su un altro PC", "Move everything to another PC"),
     ("Esporta", "Export"),
     ("Importa", "Import"),
@@ -114,7 +147,7 @@ const EN: &[(&str, &str)] = &[
     ("Non riesco a spostarla nel cestino.", "Couldn’t move it to the Recycle Bin."),
     ("Esportato.", "Exported."),
     ("Importato. Le mod sono spente: accendi quelle di cui ti fidi.", "Imported. Mods are off: turn on the ones you trust."),
-    ("Serve un file .exe, .msi o .zip.", "An .exe, .msi or .zip file is needed."),
+    ("Serve un file .exe, .msi o .zip, oppure la cartella di una mod.", "An .exe, .msi or .zip file is needed, or a mod’s folder."),
     ("Questo non è il link di un progetto GitHub.", "This isn’t a GitHub project link."),
     ("Preparo il file…", "Preparing the file…"),
     ("Chiedo a GitHub…", "Asking GitHub…"),
@@ -151,13 +184,13 @@ mod prove {
     /// Every text passed to t("…") in the window must have a translation.
     #[test]
     fn niente_testi_dimenticati() {
-        let codice = concat!(include_str!("store.rs"), include_str!("setup.rs"), include_str!("import.rs"), include_str!("window.rs"));
+        let codice = concat!(include_str!("store.rs"), include_str!("setup.rs"), include_str!("import.rs"), include_str!("workshop.rs"), include_str!("window.rs"));
         for p in codice.split(".t(\"").skip(1) {
             let t = p.split('"').next().unwrap();
             assert!(super::EN.iter().any(|x| x.0 == t) || ["RustyHub", "CPU", "GPU"].contains(&t), "manca la traduzione di {t:?}");
         }
         // the notices of app and backup are whole sentences in quotes
-        for file in [include_str!("app.rs"), include_str!("install.rs"), include_str!("self_update.rs"), include_str!("backup.rs"), include_str!("app_data.rs"), include_str!("catalog.rs"), codice] {
+        for file in [include_str!("app.rs"), include_str!("install.rs"), include_str!("self_update.rs"), include_str!("backup.rs"), include_str!("app_data.rs"), include_str!("catalog.rs"), include_str!("projects.rs"), include_str!("start_menu.rs"), codice] {
             for t in file.split("#[cfg(test)]").next().unwrap().lines().filter(|r| !r.trim_start().starts_with("//")).flat_map(|r| r.split('"').skip(1).step_by(2)) {
                 if t.contains(' ') && t.ends_with(['.', '…']) && !t.contains('{') { assert!(super::EN.iter().any(|x| x.0 == t), "manca la traduzione di {t:?}") }
             }

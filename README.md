@@ -22,7 +22,7 @@ RustyHub isn't signed, so Windows may show a SmartScreen warning the first time.
 
 ![The icons of the Rust apps fly from the hidden tray into RustyHub, while the other icons stay](images/tray.gif)
 
-Tired of a tray full of icons? Add your Rust apps to RustyHub and their icons leave the space next to the clock. RustyHub takes their place.
+Tired of a tray full of icons? Add your Rust apps to RustyHub and their icons leave the hidden tray. RustyHub takes their place.
 
 Every other icon stays where it is, and closing RustyHub brings the hidden ones back. The flying icons are just for this GIF: in the app they simply disappear.
 
@@ -38,7 +38,7 @@ The wallpaper and the bar in this GIF are personal mods and don't come with Rust
 
 ![Writing a mod.toml file and turning on the new mod](images/create.gif)
 
-Never made a mod? RustyHub installs the tools for you: Rust, and Microsoft's build tools if they're missing. Start from the [template](template), a small working clock, and change it yourself.
+Never made a mod? RustyHub installs the tools for you: Rust, and Microsoft's build tools if they're missing. In Settings, **Mods and apps**, press **Create**: RustyHub prepares a folder with a small working clock, the [template](template), to change into your mod. **Try in RustyHub** builds it and turns it on.
 
 Prefer to describe it in words? Press **+**, then **Ask your agent** next to **Create a mod**: RustyHub saves one file to give to Claude Code, Codex, Gemini CLI, Cursor or another coding agent. It holds the template and the [instructions](template/AGENTS.md): what to change, what to leave alone and how to test the mod.
 

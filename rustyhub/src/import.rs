@@ -1,9 +1,11 @@
 //! After importing: what the file holds, to choose what to keep. Before exporting: which apps' settings to take. Part of `window`.
 use super::*;
+use catalog::Certezza;
 
 /// `id` is "app:…" for apps. `store` is its page in the store, if it has to be installed from there.
+/// `posto`: where a portable program is, to open its folder.
 /// `dati`: whether to put its settings back, if the file has them. `nel_file`: the program is there too, no need to download it.
-struct Riga { id: String, nome: String, nota: &'static str, extra: String, dati: Option<bool>, nel_file: bool, si: bool, attiva: bool, store: Option<String> }
+struct Riga { id: String, nome: String, nota: &'static str, extra: String, dati: Option<bool>, nel_file: bool, si: bool, attiva: bool, store: Option<String>, posto: Option<PathBuf> }
 pub struct Importo { config: Config, righe: Vec<Riga>, accendi: bool, generali: bool, moduli: Vec<Definizione> } // generali: also RustyHub's own settings
 impl Importo {
     pub fn app(&self) -> &BTreeMap<String, AppScelta> { &self.config.app }
@@ -16,6 +18,9 @@ impl Importo {
 }
 const DA_PAGINA: &str = "App: va scaricata dalla sua pagina";
 pub struct Esporto { righe: Vec<Riga>, trovate: Vec<Trovate>, backup: bool, programmi: bool }
+/// Programs already on this PC: they come down one at a time, the latest on top. `giro`: a search closed halfway must not fill the next one.
+pub struct Cerco { giro: u64, righe: Vec<Riga>, nate: Vec<Instant>, attesa: VecDeque<(String, AppScelta, Certezza)>, _vivo: Arc<()>, app: BTreeMap<String, AppScelta>, finito: Option<Option<String>> }
+pub enum Scoperta { Una(String, AppScelta, Certezza), Fine(Option<String>) }
 /// Starting over: first a confirmation, then whether to export everything before.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Fresco { No, Confermi, Chiedo }
@@ -24,20 +29,20 @@ const TANTO: u64 = 200 << 20;
 
 /// Every mod and app of the file. `ce` says whether an app's program is already on this PC.
 fn elenca(c: &Config, moduli: &[Definizione], nome: impl Fn(&Definizione) -> String, ce: impl Fn(&str, &AppScelta) -> bool) -> Vec<Riga> {
-    let mut o: Vec<Riga> = moduli.iter().map(|d| Riga { id: d.id.clone(), nome: nome(d), nota: "Mod", extra: String::new(), dati: None, nel_file: false, si: c.moduli.get(&d.id).is_some_and(|m| m.installata), attiva: true, store: None }).collect();
+    let mut o: Vec<Riga> = moduli.iter().map(|d| Riga { id: d.id.clone(), nome: nome(d), nota: "Mod", extra: String::new(), dati: None, nel_file: false, si: c.moduli.get(&d.id).is_some_and(|m| m.installata), attiva: true, store: None, posto: None }).collect();
     // exported before 0.5.4, or removed by hand: only its settings are left
-    o.extend(c.moduli.iter().filter(|(id, m)| m.installata && moduli.iter().all(|d| d.id != **id)).map(|(id, _)| Riga { id: id.clone(), nome: id.clone(), nota: "Mod: nel file ci sono solo le impostazioni", extra: String::new(), dati: None, nel_file: false, si: false, attiva: false, store: None }));
+    o.extend(c.moduli.iter().filter(|(id, m)| m.installata && moduli.iter().all(|d| d.id != **id)).map(|(id, _)| Riga { id: id.clone(), nome: id.clone(), nota: "Mod: nel file ci sono solo le impostazioni", extra: String::new(), dati: None, nel_file: false, si: false, attiva: false, store: None, posto: None }));
     o.extend(c.app.iter().map(|(k, a)| {
         let store = Some(&a.notizie.catalogo).and_then(|p| catalog::id_di(p)).map(String::from).filter(|_| !ce(k, a));
         let nota = if ce(k, a) { "App: è già sul PC" } else if store.is_some() { "App: si installa dallo store" } else { DA_PAGINA };
-        Riga { id: format!("app:{k}"), nome: a.nome.clone(), nota, extra: String::new(), dati: None, nel_file: false, si: true, attiva: true, store }
+        Riga { id: format!("app:{k}"), nome: a.nome.clone(), nota, extra: String::new(), dati: None, nel_file: false, si: true, attiva: true, store, posto: None }
     }));
     o
 }
 /// What was chosen, added to the settings of now, and what to install. `presente`: an app that is already here stays as it is.
 fn scegli(i: Importo, mut ora: Config, presente: impl Fn(&str, &AppScelta) -> bool) -> (Config, Vec<String>) {
     let (mut c, mut da_installare) = (i.config, vec![]);
-    if i.generali { ora.generali = Generali { avvio_chiesto: ora.generali.avvio_chiesto, ..c.generali } }
+    if i.generali { ora.generali = Generali { avvio_chiesto: ora.generali.avvio_chiesto, novita: ora.generali.novita.clone(), ..c.generali } }
     for r in i.righe {
         if let Some(k) = r.id.strip_prefix("app:") {
             if !r.si { continue }
@@ -51,6 +56,11 @@ fn scegli(i: Importo, mut ora: Config, presente: impl Fn(&str, &AppScelta) -> bo
     }
     (ora, da_installare)
 }
+
+/// The last `n` characters, if there are more.
+fn fine(t: &str, n: usize) -> String { let l = t.chars().count(); if l <= n { t.into() } else { format!("…{}", t.chars().skip(l + 1 - n.max(1)).collect::<String>()) } }
+/// Its folder in File Explorer, with the program selected.
+fn mostra_file(f: &std::path::Path) { use std::os::windows::process::CommandExt; let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", f.display())).spawn(); }
 
 impl Finestra {
     pub(super) fn prepara_importo(&mut self, ctx: &Context, config: Config) {
@@ -109,7 +119,7 @@ impl Finestra {
         // all of them, so it's clear which ones stay out
         let mut righe: Vec<_> = self.config.app.iter().map(|(k, a)| {
             let peso = trovate.iter().find(|t| t.id == *k).map(|t| t.peso);
-            Riga { id: format!("app:{k}"), nome: a.nome.clone(), nota: if peso.is_some() { "" } else { "Nessuna impostazione trovata" }, extra: peso.map_or(String::new(), |p| if p < 1 << 20 { format!("{} KB", p.div_ceil(1024)) } else { mega(p) }), dati: None, nel_file: false, si: peso.is_some_and(|p| p < TANTO), attiva: peso.is_some(), store: None }
+            Riga { id: format!("app:{k}"), nome: a.nome.clone(), nota: if peso.is_some() { "" } else { "Nessuna impostazione trovata" }, extra: peso.map_or(String::new(), |p| if p < 1 << 20 { format!("{} KB", p.div_ceil(1024)) } else { mega(p) }), dati: None, nel_file: false, si: peso.is_some_and(|p| p < TANTO), attiva: peso.is_some(), store: None, posto: None }
         }).collect();
         righe.sort_by_key(|r| !r.attiva);
         self.esporto = Some(Esporto { righe, trovate, backup, programmi: false });
@@ -149,7 +159,7 @@ impl Finestra {
         let c = self.col;
         let mut togli = self.togli;
         let r = Modal::new(Id::unique("fresco")).frame(Frame::new().fill(c.tessera).stroke(Stroke::new(1., c.linea)).corner_radius(16).inner_margin(24)).show(ctx, |ui| {
-            ui.set_width(520.);
+            ui.set_width((ui.ctx().content_rect().width() - 90.).min(520.));
             ui.label(RichText::new(self.t("Cosa vuoi togliere?")).font(grasso(18.)));
             ui.add_space(4.);
             self.sotto(ui, self.t("L’elenco delle app si svuota sempre. I programmi installati restano."));
@@ -208,10 +218,11 @@ impl Finestra {
         let p = ui.painter();
         p.rect(z, 10., c.fondo, Stroke::new(1., if r.has_focus() { c.chiaro } else if x.si { c.principale } else if r.hovered() { c.grigio } else { c.linea }), StrokeKind::Inside);
         self.icona(p, &x.id, Rect::from_center_size(pos2(z.left() + 24., z.center().y), vec2(32., 32.)), x.si);
-        let nota = p.layout_no_wrap(if x.nota.is_empty() { x.extra.clone() } else if x.extra.is_empty() { self.t(if x.nel_file { "App: il programma è nel file" } else { x.nota }).into() } else { format!("{}, {}", self.t(x.nota), x.extra) }, mono(12.), c.tenue);
+        // of a path the end matters most
+        let nota = if let Some(f) = &x.posto { p.layout_no_wrap(fine(&f.to_string_lossy(), ((z.width() - 320.) / 7.3) as usize), mono(12.), c.tenue) } else { p.layout_no_wrap(if x.nota.is_empty() { x.extra.clone() } else if x.extra.is_empty() { self.t(if x.nel_file { "App: il programma è nel file" } else { x.nota }).into() } else { format!("{}, {}", self.t(x.nota), x.extra) }, mono(12.), c.tenue) };
         // its own switch: the app without its settings
         let voce = x.dati.map(|_| p.layout_no_wrap(self.t("Impostazioni").into(), mono(12.), if x.si { c.t } else { c.tenue }));
-        let destra = z.right() - 46. - voce.as_ref().map_or(0., |v| v.size().x + 72.);
+        let destra = z.right() - 46. - if x.posto.is_some() { 92. } else { 0. } - voce.as_ref().map_or(0., |v| v.size().x + 72.);
         let nome = p.layout_job(una_riga(&x.nome, grasso(14.), c.t, destra - z.left() - nota.size().x - 64.));
         p.galley(pos2(z.left() + 50., z.center().y - nome.size().y / 2.), nome, c.t);
         p.galley(pos2(destra - nota.size().x, z.center().y - nota.size().y / 2.), nota, c.tenue);
@@ -222,7 +233,102 @@ impl Finestra {
             if !x.si { u.disable() }
             if self.sw(&mut u, *si && x.si, &format!("{}: {}", x.nome, self.t("Impostazioni"))) { *si = !*si }
         }
+        if let Some(f) = &x.posto {
+            let b = Button::new(RichText::new(self.t("Cartella")).font(mono(12.)));
+            let qui = Rect::from_center_size(pos2(z.right() - 86., z.center().y), vec2(82., 26.));
+            let mut u = ui.new_child(UiBuilder::new().id_salt(("posto", &x.id)).max_rect(qui));
+            (u.spacing_mut().button_padding, u.spacing_mut().interact_size.y) = (vec2(8., 3.), 26.);
+            if u.put(qui, b).on_hover_text(self.t("Apri la cartella")).clicked() { mostra_file(f) }
+        }
         if x.attiva { r.on_hover_cursor(CursorIcon::PointingHand) } else { r }
+    }
+    pub(super) fn cerca_sul_pc(&mut self, ctx: &Context) {
+        static GIRO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let giro = GIRO.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.esito = None;
+        // closing the window drops it, and the search stops
+        let _vivo = Arc::new(());
+        let vivo = Arc::downgrade(&_vivo);
+        self.cerco = Some(Cerco { _vivo, giro, righe: vec![], nate: vec![], attesa: VecDeque::new(), app: BTreeMap::new(), finito: None });
+        let (t, c, d, mie) = (self.tx.clone(), ctx.clone(), self.dati.clone(), self.config.app.clone());
+        std::thread::spawn(move || {
+            let manda = |s| { let _ = t.send(Arrivo::Scoperta(giro, s)); c.request_repaint(); };
+            manda(Scoperta::Fine(catalog::carica(&d).map(|x| x.gia_sul_pc(&d, &mie, || vivo.strong_count() > 0, |k, a, si| manda(Scoperta::Una(k, a, si)))).err()));
+        });
+    }
+    pub(super) fn scoperta(&mut self, ctx: &Context, giro: u64, s: Scoperta) {
+        let Some(x) = self.cerco.as_mut().filter(|x| x.giro == giro) else { return };
+        match s {
+            Scoperta::Fine(e) => x.finito = Some(e),
+            Scoperta::Una(k, a, si) => { x.attesa.push_back((k.clone(), a.clone(), si)); self.icona_di(ctx, &k, &a) }
+        }
+    }
+    pub(super) fn domanda_cerco(&mut self, ctx: &Context) {
+        let Some(mut x) = self.cerco.take() else { return };
+        let c = self.col;
+        // one at a time, or there would be nothing to follow; faster if they are many
+        let passo = Duration::from_millis(if x.attesa.len() > 8 { 90 } else { 260 });
+        if x.nate.first().is_none_or(|n| n.elapsed() >= passo) && let Some((k, a, si)) = x.attesa.pop_front() {
+            x.righe.insert(0, Riga { id: format!("app:{k}"), nome: a.nome.clone(), nota: if si == Certezza::Nome { "Ha lo stesso nome: controlla che sia lei" } else { "" }, extra: a.versione.clone(), dati: None, nel_file: false, si: si == Certezza::Sicura, attiva: true, store: None, posto: (si == Certezza::Portatile).then(|| a.exe.clone().into()) });
+            x.nate.insert(0, Instant::now());
+            x.app.insert(k, a);
+        }
+        let pronto = x.finito.is_some() && x.attesa.is_empty();
+        if !pronto { ctx.request_repaint_after(Duration::from_millis(33)) }
+        let r = Modal::new(Id::unique("cerco")).frame(Frame::new().fill(c.tessera).stroke(Stroke::new(1., c.linea)).corner_radius(16).inner_margin(24)).show(ctx, |ui| {
+            let z = ctx.content_rect();
+            ui.set_width((z.width() - 90.).min(600.));
+            let niente = pronto && x.righe.is_empty();
+            let errore = x.finito.as_ref().and_then(|e| e.as_deref());
+            let titolo = if errore.is_some() { "Ricerca non riuscita" } else if !pronto { "Cerco le tue app in Rust…" } else if niente { "Non ho trovato altre app" } else { "Quali vuoi portare in RustyHub?" };
+            self.testa(ui, titolo, &mut x.righe);
+            ui.add_space(4.);
+            self.sotto(ui, self.t(if !pronto { "Confronto i programmi di questo PC con il catalogo di Rustyard. L’elenco resta sul tuo PC." } else if let Some(e) = errore { e } else if niente { "Cerco solo quelle che sono su Rustyard. Le altre puoi aggiungerle a mano, con il loro .exe." } else { "Attenzione: spariranno dalle icone nascoste. Potrai toglierle da RustyHub quando vuoi, senza disinstallarle." }));
+            ui.add_space(10.);
+            if !niente {
+                // the same height from start to end: the window must not move while they arrive
+                let nota = x.righe.iter().any(|r| r.posto.is_some());
+                ScrollArea::vertical().max_height((z.height() - 300.).clamp(120., 276.) - if nota { 44. } else { 0. }).auto_shrink(false).show(ui, |ui| {
+                    ui.set_max_width(ui.available_width() - 6.);
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    for (r, nata) in x.righe.iter_mut().zip(&x.nate) {
+                        let k = 1. - (1. - (nata.elapsed().as_secs_f32() / 0.24).min(1.)).powi(3);
+                        if k < 1. { ctx.request_repaint() }
+                        // it comes down from above and pushes the others
+                        let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46. * k), Sense::hover());
+                        let mut u = ui.new_child(UiBuilder::new().id_salt(("cerco", &r.id)).max_rect(Rect::from_min_max(pos2(z.left(), z.bottom() - 46.), z.max)));
+                        u.shrink_clip_rect(z);
+                        u.set_opacity(k);
+                        let s = self.striscia(&mut u, r);
+                        if s.gained_focus() { s.scroll_to_me(None) }
+                        if s.clicked() { r.si = !r.si }
+                        if let Some(a) = r.id.strip_prefix("app:").and_then(|k| x.app.get(k)) { s.on_hover_text(&a.exe); }
+                    }
+                });
+                if nota { ui.add_space(8.); self.sotto(ui, self.t("Quelle con il percorso sono portatili: apri la cartella, controlla che sia quella giusta e mettile la spunta.")) }
+                ui.add_space(14.);
+            }
+            ui.horizontal(|ui| {
+                let si = !niente && ui.add_enabled(pronto && self.collegata && x.righe.iter().any(|r| r.si), self.primo(self.t("Aggiungi"))).clicked();
+                let no = ui.button(self.t(if niente { "Chiudi" } else { "Annulla" })).clicked();
+                if si { Some(true) } else if no { Some(false) } else { None }
+            }).inner
+        });
+        match r.inner.or_else(|| ctx.input(|i| i.key_pressed(Key::Escape)).then_some(false)) {
+            Some(true) => {
+                for k in x.righe.iter().filter(|r| r.si).filter_map(|r| r.id.strip_prefix("app:")) {
+                    let Some(a) = x.app.remove(k) else { continue };
+                    self.config.app.insert(k.into(), a.clone());
+                    invia(DaFinestra::App { id: k.into(), app: Some(a) });
+                }
+                self.guarda_app(ctx);
+                self.vai(Pagina::Casa);
+                self.app = true;
+                self.esito = Some((false, "Aggiunte.".into()));
+            }
+            Some(false) => {}
+            None => self.cerco = Some(x),
+        }
     }
     fn applica_importo(&mut self, ctx: &Context, i: Importo) {
         let da = self.dati.join(backup::ARRIVATE);

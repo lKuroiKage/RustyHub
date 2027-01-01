@@ -2,7 +2,7 @@
 use crate::{app::{Esito, disco}, downloads, self_update::PROGETTO};
 use std::path::PathBuf;
 
-const NOME: &str = "RustyHub-mod-guide.md";
+pub const NOME: &str = "RustyHub-mod-guide.md";
 const COLLEGAMENTO: &str = r#"rustyhub-mod = { path = "../rustyhub-mod" }"#;
 const FILE: [(&str, &str, &str); 5] = [
     ("Cargo.toml", "toml", include_str!("../../template/Cargo.toml")),
@@ -39,6 +39,8 @@ It needs Rust with Microsoft's C++ build tools. If they're missing, ask the pers
     }
     t + "\n---\n\n" + include_str!("../../CREATE-A-MOD.md")
 }
+/// In bytes, to say it before downloading.
+pub fn peso() -> usize { guida().len() }
 /// Saves it in the Downloads folder.
 pub fn salva() -> Esito<PathBuf> {
     let f = downloads::libero(NOME).ok_or("Non riesco a scrivere sul disco.")?;

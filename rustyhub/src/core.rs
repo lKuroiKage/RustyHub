@@ -86,6 +86,8 @@ impl Hub {
         v
     }
     fn trova(&self, id: &str) -> Option<usize> { self.moduli.iter().position(|m| m.def.id == id) }
+    /// Only what needs no permission: the window takes care of the rest. An update of an app may have put its icon back.
+    fn guarda_start(&self) { let (d, c) = (self.dati.clone(), self.config.clone()); std::thread::spawn(move || crate::start_menu::allinea(&d, &c, false)); }
     fn salva(&self) { let _ = self.config.salva(&self.dati); }
 
     /// Brings every mod to the state it should have: on if installed and turned on, closed otherwise.
@@ -157,7 +159,7 @@ impl Hub {
         }
         self.pari = !self.pari;
         if self.pari { cambiato |= self.guarda_app() }
-        tray::nostre(if barra_con_icone(&self.moduli, &self.config) { vec![] } else { self.config.app.iter().map(|(id, a)| app::prefisso(&self.dati, id, a)).collect() });
+        tray::nostre(if barra_con_icone(&self.moduli, &self.config) { vec![] } else { self.config.app.iter().filter(|x| !x.1.nelle_nascoste).map(|(id, a)| app::prefisso(&self.dati, id, a)).collect() });
         if cambiato { self.racconta() }
     }
 
@@ -203,24 +205,31 @@ impl Hub {
                 self.config.generali.configurato = true;
                 self.allinea();
             }
+            Some(DaFinestra::Elimina { id }) => {
+                if let Some(i) = self.trova(&id) { self.moduli.remove(i).ferma(Fase::Spenta, ""); }
+                self.config.moduli.remove(&id);
+            }
             Some(DaFinestra::Generali { generali }) => {
                 let lingua = generali.lingua != self.config.generali.lingua;
                 if generali.scorciatoia != self.config.generali.scorciatoia { hotkeys::registra(Some(self.hwnd), &generali.scorciatoia); }
                 self.config.generali = generali;
                 if lingua { self.a_tutte() }
+                self.guarda_start();
             }
-            Some(DaFinestra::App { id, app }) => { match app { Some(a) => { self.config.app.insert(id, a); } None => { self.config.app.remove(&id); } } self.a_tutte(); self.guarda_app(); }
+            Some(DaFinestra::App { id, app }) => { match app { Some(a) => { self.config.app.insert(id, a); } None => { self.config.app.remove(&id); } } self.a_tutte(); self.guarda_app(); self.guarda_start(); }
             Some(DaFinestra::Importa { config }) => {
                 // wait for the old ones to close: two bars at once would get in each other's way
                 let attese: Vec<_> = self.moduli.iter_mut().filter_map(|m| m.figlio.take()).map(Figlio::chiudi).collect();
                 for a in attese { let _ = a.join(); }
                 self.config = config;
                 self.config.generali.configurato = true;
+                self.config.generali.in_start.get_or_insert(false);
                 hotkeys::registra(Some(self.hwnd), &self.config.generali.scorciatoia);
                 self.moduli = definition::trova(&self.dati).into_iter().map(Mod::nuova).collect();
                 self.allinea();
                 self.vive.clear();
                 self.guarda_app();
+                self.guarda_start();
             }
             Some(DaFinestra::Avvio { si }) => { avvio_con_windows(Some(si)); }
         }
@@ -234,8 +243,8 @@ impl Hub {
         f.invia(&VersoFinestra::Stato { config: self.config.clone(), stati, avvio: avvio_con_windows(None) });
     }
 
-    /// Mods added to the folder while RustyHub was running.
-    fn nuove(&mut self) { for d in definition::trova(&self.dati) { if self.trova(&d.id).is_none() { self.moduli.push(Mod::nuova(d)) } } }
+    /// Mods added to the folder while RustyHub was running. One that is off may also have been rebuilt with other settings.
+    fn nuove(&mut self) { for d in definition::trova(&self.dati) { match self.trova(&d.id) { None => self.moduli.push(Mod::nuova(d)), Some(i) if self.moduli[i].figlio.is_none() => self.moduli[i].def = d, _ => {} } } }
     fn apri_finestra(&mut self) {
         if let Some(f) = &mut self.finestra {
             unsafe { let _ = AllowSetForegroundWindow(f.processo.id()); }
@@ -403,13 +412,15 @@ pub fn avvia(apri: bool) -> Result<()> { unsafe {
     lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK; // the browser opened from the window stays out of it
     SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim as *const _ as _, size_of_val(&lim) as u32)?;
     let dati = dati();
-    let config = Config::leggi(&dati);
+    let mut config = Config::leggi(&dati);
+    if config.prima_di_start() && dati.join("impostazioni.json").is_file() { let _ = config.salva(&dati); }
     let moduli = definition::trova(&dati).into_iter().map(Mod::nuova).collect();
     let mut hub = Hub { hwnd, job, dati, config, moduli, vive: BTreeMap::new(), finestra: None, tic: Instant::now(), pari: false, icona: icona(GetSystemMetrics(SM_CXSMICON))?, riavvia: None, da_zero: None };
     hub.icona(NIM_ADD);
     hotkeys::registra(Some(hwnd), &hub.config.generali.scorciatoia);
     hub.allinea();
     hub.guarda_app();
+    hub.guarda_start();
     if apri || !hub.config.generali.configurato { hub.apri_finestra() }
     crate::self_update::pulisci();
     crate::install::rinfresca();
@@ -428,6 +439,7 @@ pub fn avvia(apri: bool) -> Result<()> { unsafe {
         for a in attese { let _ = a.join(); }
         // mods and window are closed: nobody is using those files any more
         if let Some((impostazioni, moduli)) = hub.da_zero {
+            crate::start_menu::rimetti_tutto(&hub.dati, &hub.config);
             if crate::backup::svuota(&hub.dati, &hub.config, impostazioni, moduli) { if impostazioni && std::env::var_os("RUSTYHUB_DATA").is_none() { avvio_con_windows(Some(false)); } }
             else { crate::install::messaggio(crate::language::traduci(&hub.config.generali.lingua, "Un file è in uso: non ho tolto niente. Chiudi le app e riprova."), MB_ICONERROR); }
         }

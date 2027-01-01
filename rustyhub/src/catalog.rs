@@ -1,7 +1,7 @@
 //! The Rustyard catalogue inside RustyHub: downloaded only when it changes, and for each program it picks the right file for this PC.
-use crate::{app::{self, Aggiunta, Esito, Proposta}, config::{AppScelta, Notizie}, downloads};
+use crate::{app::{self, Aggiunta, Esito, Installato, Proposta}, config::{AppScelta, Notizie}, downloads};
 use rustyhub_mod::serde_json::{self, Value};
-use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, HashMap, VecDeque}, path::{Path, PathBuf}};
 
 const INDICE: &str = "https://rustyard.store/api/v1/index.json";
 const PAGINE: &str = "https://rustyard.store/apps/";
@@ -38,7 +38,93 @@ pub fn carica(dati: &Path) -> Esito<Catalogo> {
 impl Catalogo {
     /// The added apps that the store has, with their entry.
     pub fn loro<'a>(&'a self, app: &'a BTreeMap<String, AppScelta>) -> impl Iterator<Item = (&'a String, &'a Voce)> { app.iter().filter_map(|(k, a)| Some((k, self.voci.iter().find(|v| v.stessa(a) && !v.siamo_noi())?))) }
+    /// The program of the catalogue an installed one is, if it has a window. True if more than the name matches: some names are common words.
+    fn riconosci(&self, x: &Installato) -> Option<(&Voce, bool)> {
+        self.voci.iter().filter(|v| v.finestra && !v.siamo_noi() && [&v.nome, &v.id].iter().any(|n| stesso_nome(&x.nome, n))).map(|v| (v, v.prove(x))).max_by_key(|v| v.1)
+    }
+    /// The programs on this PC that are in the catalogue and aren't in RustyHub yet. Nothing leaves the PC.
+    /// Portable ones are looked for on the disks, until `vivo` says no.
+    pub fn gia_sul_pc(&self, dati: &Path, mie: &BTreeMap<String, AppScelta>, vivo: impl Fn() -> bool, mut trovata: impl FnMut(String, AppScelta, Certezza)) {
+        let mut viste: Vec<&str> = vec![];
+        for x in app::installati() {
+            let Some((v, sicura)) = self.riconosci(&x) else { continue };
+            if viste.contains(&v.id.as_str()) { continue }
+            let Some(exe) = app::exe_di(&x) else { continue };
+            let sua = mie.iter().find(|(_, a)| v.stessa(a) || exe.as_os_str().eq_ignore_ascii_case(&a.exe));
+            if sua.is_some_and(|(k, a)| app::programma(dati, k, a).is_file()) { continue }
+            viste.push(&v.id);
+            // one whose program had gone missing goes back to its own place
+            let k = sua.map_or_else(|| { let mut k = v.id.clone(); while mie.contains_key(&k) { k += "-pc" } k }, |s| s.0.clone());
+            let mut a = v.proposta(&k).app;
+            a.in_start = sua.and_then(|s| s.1.in_start);
+            (a.nelle_nascoste, a.da, a.versione, a.exe, a.come_mod) = (sua.is_some_and(|s| s.1.nelle_nascoste), String::new(), x.versione, exe.display().to_string(), sua.and_then(|s| s.1.come_mod));
+            a.notizie.origine.clear(); // we didn't download it
+            trovata(k, a, if sicura { Certezza::Sicura } else { Certezza::Nome })
+        }
+        for (v, exe) in self.portatili(dischi(), &vivo) {
+            if viste.contains(&v.id.as_str()) || app::installatore(&exe) { continue }
+            let sua = mie.iter().find(|(_, a)| v.stessa(a) || exe.as_os_str().eq_ignore_ascii_case(&a.exe));
+            if sua.is_some_and(|(k, a)| app::programma(dati, k, a).is_file()) { continue }
+            viste.push(&v.id);
+            let k = sua.map_or_else(|| { let mut k = v.id.clone(); while mie.contains_key(&k) { k += "-pc" } k }, |s| s.0.clone());
+            let mut a = v.proposta(&k).app;
+            let numero = app::versione_file(&exe);
+            a.in_start = sua.and_then(|s| s.1.in_start);
+            (a.nelle_nascoste, a.da, a.versione, a.exe, a.come_mod) = (sua.is_some_and(|s| s.1.nelle_nascoste), String::new(), numero.strip_suffix(".0").filter(|n| *n != "0.0.0").unwrap_or_default().into(), exe.display().to_string(), sua.and_then(|s| s.1.come_mod));
+            a.notizie.origine.clear();
+            trovata(k, a, Certezza::Portatile)
+        }
+    }
 }
+impl Catalogo {
+    /// Programs with the name of one in the catalogue, in the folders where people keep them: the nearest to the root first. Only names are read.
+    fn portatili<'a>(&'a self, radici: Vec<PathBuf>, vivo: &'a impl Fn() -> bool) -> impl Iterator<Item = (&'a Voce, PathBuf)> + 'a {
+        let (mut da, mut pronti) = (radici.into_iter().map(|r| (r, 0)).collect::<VecDeque<_>>(), vec![]);
+        std::iter::from_fn(move || loop {
+            if let Some(x) = pronti.pop() { return Some(x) }
+            if !vivo() { return None }
+            if da.is_empty() { return None }
+            // several folders at once: the disk spends its time waiting
+            let ora: Vec<_> = da.drain(..da.len().min(256)).collect();
+            let fatte: Vec<_> = std::thread::scope(|s| ora.chunks(ora.len().div_ceil(8)).map(|c| s.spawn(move || c.iter().map(|(d, l)| self.guarda(d, *l)).collect::<Vec<_>>())).collect::<Vec<_>>().into_iter().filter_map(|h| h.join().ok()).flatten().collect());
+            for (cartelle, programmi) in fatte { da.extend(cartelle); pronti.extend(programmi) }
+            pronti.reverse(); // they leave from the end
+        })
+    }
+    /// One folder: those inside it still to look at, and the programs of the catalogue.
+    fn guarda(&self, d: &Path, livello: u8) -> (Vec<(PathBuf, u8)>, Vec<(&Voce, PathBuf)>) {
+        let (mut cartelle, mut programmi) = (vec![], vec![]);
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let Ok(t) = e.file_type() else { continue };
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            if t.is_dir() {
+                if livello < 6 && !n.starts_with(['.', '$']) && !SALTA.contains(&n.as_str()) { cartelle.push((e.path(), livello + 1)) }
+            } else if t.is_file() && let Some(n) = n.strip_suffix(".exe") && let Some(v) = self.voci.iter().find(|v| v.finestra && !v.siamo_noi() && [&v.nome, &v.id].iter().any(|x| stesso_nome(n, x))) { programmi.push((v, e.path())) }
+        }
+        (cartelle, programmi)
+    }
+}
+/// Windows, what it installs, and folders full of files that aren't programs to open.
+const SALTA: [&str; 9] = ["windows", "windows.old", "program files", "program files (x86)", "programdata", "appdata", "system volume information", "node_modules", "target"];
+/// The folders of winget and the fixed disks. Not USB sticks or network drives.
+fn dischi() -> Vec<PathBuf> {
+    use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    let winget = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"Microsoft\WinGet\Packages"));
+    let si = unsafe { GetLogicalDrives() };
+    winget.into_iter().chain((0..26u8).filter(|i| si >> i & 1 == 1).map(|i| format!(r"{}:\", (b'A' + i) as char)).filter(|r| unsafe { GetDriveTypeW(&windows_core::HSTRING::from(r)) } == 3).map(PathBuf::from)).collect()
+}
+/// How sure we are that it's the one of the catalogue.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Certezza { Sicura, Nome, Portatile }
+/// "Arke 0.15.2 (x64)" is Arke, "Arke Tools" isn't.
+fn stesso_nome(installato: &str, nome: &str) -> bool {
+    let (i, n) = (app::codice(installato), app::codice(nome));
+    let numero = |p: &str| p.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit());
+    // without Latin letters nothing is left to compare
+    nome.chars().any(|c| c.is_ascii_alphanumeric()) && i.strip_prefix(&n).is_some_and(|r| r.is_empty() || r.starts_with('-') && r.split('-').all(|p| p.is_empty() || numero(p) || ["x64", "x86", "arm64", "bit", "version", "user", "machine", "windows", "win", "win32", "win64", "pc", "msvc", "portable"].contains(&p)))
+}
+/// "example.com" from any address, with or without www.
+fn dominio(u: &str) -> String { let u = u.to_lowercase(); let u = u.split_once("://").map_or(u.as_str(), |x| x.1); u.trim_start_matches("www.").split(['/', '?', '#', ':']).next().unwrap().into() }
 /// Downloads the programs of the added apps into `dove`, one folder each, together with the catalogue: to install them without the Internet.
 pub fn raccogli(dati: &Path, app: &BTreeMap<String, AppScelta>, dove: &Path, fase: impl Fn(&'static str, u64), avanza: impl Fn(u64)) -> Esito<()> {
     let c = carica(dati)?;
@@ -119,6 +205,12 @@ fn combacia(modello: &str, nome: &str) -> bool {
 }
 
 impl Voce {
+    /// Something besides the name: its site, its project, its author or exactly the latest version.
+    fn prove(&self, x: &Installato) -> bool {
+        let (d, autore) = (dominio(&x.sito), self.progetto.split('/').next().unwrap_or_default());
+        app::progetto(&x.sito).is_some_and(|p| p.eq_ignore_ascii_case(&self.progetto)) || !d.is_empty() && d != "github.com" && d == dominio(&self.sito)
+            || !x.editore.is_empty() && x.editore.eq_ignore_ascii_case(autore) || app::numeri(&x.versione).is_some_and(|v| v.len() > 1 && Some(v) == app::numeri(&self.versione))
+    }
     pub fn pagina(&self) -> String { format!("{PAGINE}{}/", self.id) }
     /// Is it this one, among the added apps?
     pub fn stessa(&self, a: &AppScelta) -> bool { a.notizie.catalogo == self.pagina() || app::suo_progetto(a).eq_ignore_ascii_case(&self.progetto) }
@@ -199,6 +291,25 @@ mod prove {
         assert_eq!(v.sostituisce, ["VS Code", "Altro"]);
         assert!(v.punti(&["vscode"]) > 0 && v.punti(&["cos"]) > v.punti(&["vscode"]) && v.punti(&["cos", "zzz"]) == 0);
         for (m, n, si) in [("a-*.exe", "A-1.exe", true), ("a-*-x.exe", "a-x.exe", false), ("a.exe", "a.exe", true), ("a*b*c", "a1b2c", true), ("a*b*c", "a1c", false)] { assert_eq!(combacia(m, n), si, "{m} {n}") }
+    }
+    #[test]
+    fn riconosce_le_installate() {
+        for (i, n, si) in [("Arke", "Arke", true), ("Arke 0.15.2 (x64)", "Arke", true), ("Arke Tools", "Arke", false), ("Arkeo", "Arke", false), ("Cloudflare WARP", "Warp", false), ("Foo version v2.1", "foo", true), ("程序", "应用", false)] { assert_eq!(stesso_nome(i, n), si, "{i}") }
+        let v = Voce { id: "warp".into(), nome: "Warp".into(), versione: "v1.4.6".into(), progetto: "Tizio/warp".into(), sito: "https://www.warp.dev/x".into(), finestra: true, ..Default::default() };
+        let x = |sito: &str, editore: &str, versione: &str| Installato { nome: "Warp".into(), sito: sito.into(), editore: editore.into(), versione: versione.into(), ..Default::default() };
+        let c = Catalogo { voci: vec![v.clone()], ritirate: vec![] };
+        let prova = |x: Installato| c.riconosci(&x).map(|r| r.1);
+        for x in [x("http://warp.dev", "", ""), x("https://github.com/tizio/Warp", "", ""), x("", "tizio", ""), x("", "", "1.4.6")] { assert_eq!(prova(x), Some(true)) }
+        for x in [x("", "", ""), x("https://github.com/altro/warp", "Altro", "1.4.5"), x("https://altro.dev", "", "")] { assert_eq!(prova(x), Some(false)) }
+        // portable programs, by file name: folders of Windows and of other tools are skipped
+        let d = std::env::temp_dir().join(format!("rustyhub-portatili-{}", std::process::id()));
+        for f in [r"Giochi\warp_1.4.6_x64.exe", r"Giochi\warp-tools.exe", r"Windows\warp.exe", r".git\warp.exe"] { let f = d.join(f); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, "").unwrap(); }
+        let trovate: Vec<_> = c.portatili(vec![d.clone()], &|| true).map(|x| x.1).collect();
+        assert_eq!(trovate, [d.join(r"Giochi\warp_1.4.6_x64.exe")]);
+        assert_eq!(c.portatili(vec![d.clone()], &|| false).count(), 0);
+        std::fs::remove_dir_all(d).unwrap();
+        // without a window there is nothing to open
+        assert!(Catalogo { voci: vec![Voce { finestra: false, ..v }], ritirate: vec![] }.riconosci(&x("", "", "")).is_none());
     }
     #[test]
     fn riconosce_se_stesso() {

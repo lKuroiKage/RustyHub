@@ -129,7 +129,7 @@ fn tieni(prima: &Path, dati: &Path, c: &Config, impostazioni: bool, moduli: bool
     // the images and videos belong to both
     for (d, si) in [("mod", !moduli), ("file", true)] { if si && prima.join(d).is_dir() { std::fs::rename(prima.join(d), dati.join(d))? } }
     let mut n = Config { app: Default::default(), ..c.clone() };
-    if impostazioni { n.generali = crate::config::Generali { lingua: crate::language::di_windows().into(), configurato: true, ..Default::default() } }
+    if impostazioni { n.generali = crate::config::Generali { lingua: crate::language::di_windows().into(), configurato: true, novita: env!("CARGO_PKG_VERSION").into(), ..Default::default() } }
     if moduli { n.moduli.clear() }
     n.salva(dati)
 }

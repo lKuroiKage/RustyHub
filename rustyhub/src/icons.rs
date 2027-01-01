@@ -24,6 +24,8 @@ fn immagine(dati: &[u8]) -> Option<Pixmap> {
     o.draw_pixmap(0, 0, p.as_ref(), &morbido(), t, None);
     Some(o)
 }
+/// Whether there is something to draw in it.
+pub fn valida(dati: &[u8]) -> bool { disegna(dati, Z).or_else(|| immagine(dati)).is_some_and(|z| posa(&z, LATO).is_some()) }
 fn morbido() -> PixmapPaint { PixmapPaint { quality: FilterQuality::Bicubic, ..Default::default() } }
 
 /// Gaussian blur on one channel.

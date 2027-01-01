@@ -4,7 +4,7 @@ use crate::{config::{AppScelta, Notizie}, downloads};
 use rustyhub_mod::belongs_to;
 use rustyhub_mod::serde_json::{self, Value};
 use std::{ffi::c_void, os::windows::process::CommandExt, path::{Path, PathBuf}, process::Command};
-use windows::Win32::{Foundation::*, Graphics::Gdi::*, Networking::WinHttp::*, Security::Cryptography::*, System::{ProcessStatus::EnumProcesses, Registry::*, RemoteDesktop::ProcessIdToSessionId, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}};
+use windows::Win32::{Foundation::*, Graphics::Gdi::*, Networking::WinHttp::*, Security::Cryptography::*, Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW}, System::{ProcessStatus::EnumProcesses, Registry::*, RemoteDesktop::ProcessIdToSessionId, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}};
 use windows_core::*;
 
 /// Suggested: address, description in Italian and in English, what it replaces.
@@ -24,7 +24,7 @@ pub type Esito<T> = std::result::Result<T, String>;
 pub struct Proposta { pub id: String, pub app: AppScelta, pub file: String, pub indirizzo: String, pub peso: u64, pub impronta: String, pub rust: bool }
 /// What was inside the added file.
 #[derive(Debug, PartialEq)]
-pub enum Aggiunta { App(String, AppScelta), Mod(String) }
+pub enum Aggiunta { App(String, AppScelta), Mod(String), Gia(String, String) } // Gia: nothing to install, it already has this version
 
 pub fn codice(nome: &str) -> String {
     let s: String = nome.to_lowercase().chars().map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() { c } else { '-' }).collect();
@@ -64,7 +64,7 @@ fn proposta(repo: &str, info: &Value, ultima: &Value, setup: bool) -> Esito<Prop
         id: codice(&nome), file: s(&f["name"]), indirizzo, peso,
         impronta: s(&f["digest"]).strip_prefix("sha256:").unwrap_or_default().to_lowercase(),
         rust: info["language"] == "Rust",
-        app: AppScelta { come_mod: None, ruolo: String::new(),
+        app: AppScelta { come_mod: None, nelle_nascoste: false, in_start: None, ruolo: String::new(),
             descrizione: nota.map_or_else(|| s(&info["description"]), |c| c.1.into()), en: nota.map_or(String::new(), |c| c.2.into()),
             licenza: s(&info["license"]["spdx_id"]).replace("NOASSERTION", ""), da: repo.into(), versione: s(&ultima["tag_name"]).trim_start_matches('v').into(), exe: String::new(), nome,
             notizie: Notizie { origine: s(&f["browser_download_url"]), ..da_github(info) },
@@ -131,7 +131,7 @@ pub fn informazioni(mut a: AppScelta) -> Esito<AppScelta> {
 }
 
 /// "v1.2.0-beta" becomes [1, 2]: trailing zeros don't count.
-fn numeri(v: &str) -> Option<Vec<u64>> {
+pub fn numeri(v: &str) -> Option<Vec<u64>> {
     let mut n = v.trim().trim_start_matches(['v', 'V']).split(['-', '+', ' ']).next()?.split('.').map(|p| p.parse().ok()).collect::<Option<Vec<u64>>>()?;
     while n.last() == Some(&0) { n.pop(); }
     Some(n)
@@ -142,11 +142,28 @@ fn versione_ora(a: &AppScelta) -> String {
     if nostra(a) { return a.versione.clone() }
     voce(a).map(|x| x.versione).filter(|v| !v.is_empty()).unwrap_or_else(|| a.versione.clone())
 }
+/// As above, for apps that update without telling Windows: the number written in the program counts only if it's exactly the latest version, since many leave a wrong one there.
+pub fn versione_vera(a: &AppScelta, exe: &Path, ultima: &str) -> String {
+    let v = versione_ora(a);
+    if piu_nuova(ultima, &v) && numeri(&versione_file(exe)) == numeri(ultima) { ultima.trim().trim_start_matches(['v', 'V']).into() } else { v }
+}
+/// The version written in a program, empty if there's none.
+pub fn versione_file(p: &Path) -> String { unsafe {
+    let p = HSTRING::from(p);
+    let mut b = vec![0u8; GetFileVersionInfoSizeW(&p, None) as usize];
+    if b.is_empty() || GetFileVersionInfoW(&p, None, b.len() as u32, b.as_mut_ptr() as _).is_err() { return String::new() }
+    let (mut i, mut l) = (std::ptr::null_mut(), 0);
+    if !VerQueryValueW(b.as_ptr() as _, w!(r"\"), &mut i, &mut l).as_bool() || (l as usize) < size_of::<VS_FIXEDFILEINFO>() { return String::new() }
+    let i = (i as *const VS_FIXEDFILEINFO).read_unaligned();
+    format!("{}.{}.{}.{}", i.dwFileVersionMS >> 16, i.dwFileVersionMS & 0xffff, i.dwFileVersionLS >> 16, i.dwFileVersionLS & 0xffff)
+} }
 /// Its entry in "Installed apps": valid only if it leads to the same program.
 fn voce(a: &AppScelta) -> Option<Installato> {
     let suo = |p: &Path| p.as_os_str().eq_ignore_ascii_case(&a.exe);
     installati().into_iter().find(|x| suo(Path::new(x.icona.split(',').next().unwrap().trim_matches('"'))) || codice(&x.nome) == codice(&a.nome) && exe_di(x).is_some_and(|p| suo(&p)))
 }
+/// Windows knows it: its installer can update it. Otherwise it's a portable program, and an installer would put a second one next to it.
+pub fn installata(a: &AppScelta) -> bool { voce(a).is_some() }
 /// Program and arguments from the uninstall command, which is written in many different ways.
 fn comando(c: &str) -> Option<(PathBuf, String)> {
     let c = c.trim();
@@ -185,7 +202,7 @@ pub fn disinstalla(a: &AppScelta) -> Esito<bool> {
     Ok(!ce())
 }
 /// The installed version and, if there's a newer one, which and where to get it. Then what it replaces, if unknown. Asks only those already known to publish it, and downloads nothing. Without `chiedi` it only looks at the PC.
-pub fn aggiornamento(a: &AppScelta, chiedi: bool) -> (String, Option<(String, String)>, String) {
+pub fn aggiornamento(a: &AppScelta, exe: &Path, chiedi: bool) -> (String, Option<(String, String)>, String) {
     let mia = versione_ora(a);
     if !chiedi { return (mia, None, String::new()) }
     let progetto = suo_progetto(a);
@@ -193,6 +210,7 @@ pub fn aggiornamento(a: &AppScelta, chiedi: bool) -> (String, Option<(String, St
     let ultima = if let Some(i) = nel_catalogo(&a.notizie.catalogo).and_then(catalogo) { if a.ruolo.is_empty() { serve = sostituisce(&i) } Some((testo(&i["latest_version"]), a.notizie.catalogo.clone())) }
         else if !progetto.is_empty() { json(&format!("https://api.github.com/repos/{progetto}/releases/latest")).map(|i| (testo(&i["tag_name"]), format!("https://github.com/{progetto}/releases/latest"))) }
         else { None };
+    let mia = ultima.as_ref().map_or(mia, |u| versione_vera(a, exe, &u.0));
     let nuova = ultima.filter(|u| piu_nuova(&u.0, &mia)).map(|(v, u)| (v.trim_start_matches('v').to_string(), u));
     (mia, nuova, serve)
 }
@@ -262,14 +280,17 @@ pub fn suo_progetto(a: &AppScelta) -> &str { if a.da.is_empty() { &a.notizie.pro
 /// Brings an app to the latest version, from its GitHub project. `fase` says what it's doing and how much there is to download.
 pub fn aggiorna(dati: &Path, id: &str, a: &AppScelta, fase: impl Fn(&'static str, u64), avanza: impl Fn(u64)) -> Esito<Aggiunta> {
     let mut p = cerca(suo_progetto(a), !nostra(a))?;
-    if !piu_nuova(&p.app.versione, &versione_ora(a)) { return Err("Hai già l’ultima versione.".into()) }
+    // many apps update by themselves, even while it's downloading here
+    let gia = || Some(versione_vera(a, &programma(dati, id, a), &p.app.versione)).filter(|v| !piu_nuova(&p.app.versione, v)).map(|v| Aggiunta::Gia(id.into(), v));
+    if let Some(x) = gia() { return Ok(x) }
     if crate::catalog::ritirata(dati, &a.notizie.catalogo, &p.app.versione) { return Err("Rustyard ha ritirato questa versione perché non è sicura. Resta quella che hai.".into()) }
     fase("Scarico…", p.peso);
+    let b = scarica_giusto(&p, avanza)?;
+    if let Some(x) = gia() { return Ok(x) }
     if nostra(a) {
         p.id = id.into();
-        return installa(dati, &p, avanza).map(|x| match x { Aggiunta::App(_, n) => Aggiunta::App(id.into(), AppScelta { versione: n.versione, exe: n.exe, ..a.clone() }), x => x })
+        return metti(dati, &p, &b).map(|x| match x { Aggiunta::App(_, n) => Aggiunta::App(id.into(), AppScelta { versione: n.versione, exe: n.exe, ..a.clone() }), x => x })
     }
-    let b = scarica_giusto(&p, avanza)?;
     fase("Installo…", 0);
     esegui_aggiornamento(id, a, &p.file, &b)
 }
@@ -309,14 +330,14 @@ fn silenzioso(b: &[u8]) -> &'static str {
 }
 
 /// Downloads, checks and puts it in place.
-pub fn installa(dati: &Path, p: &Proposta, avanza: impl Fn(u64)) -> Esito<Aggiunta> {
-    let b = scarica_giusto(p, avanza)?;
+pub fn installa(dati: &Path, p: &Proposta, avanza: impl Fn(u64)) -> Esito<Aggiunta> { metti(dati, p, &scarica_giusto(p, avanza)?) }
+fn metti(dati: &Path, p: &Proposta, b: &[u8]) -> Esito<Aggiunta> {
     let prova = dati.join("app").join(format!("{}.nuovo", p.id));
     let r = (|| {
         let _ = std::fs::remove_dir_all(&prova);
         std::fs::create_dir_all(&prova).map_err(disco)?;
         let f = prova.join(if p.file.to_lowercase().ends_with(".zip") { "scaricato.zip".into() } else { format!("{}.exe", p.id) });
-        std::fs::write(&f, &b).map_err(disco)?;
+        std::fs::write(&f, b).map_err(disco)?;
         if f.extension().is_some_and(|e| e == "zip") { estrai(&f, &prova)?; std::fs::remove_file(&f).map_err(disco)?; }
         sistema(dati, &prova, &p.id, p.app.clone())
     })();
@@ -325,7 +346,40 @@ pub fn installa(dati: &Path, p: &Proposta, avanza: impl Fn(u64)) -> Esito<Aggiun
 }
 /// A file from the PC: an installer is run, any other .exe stays where it is, a .zip is copied into RustyHub's folder.
 pub fn dal_pc(dati: &Path, f: &Path) -> Esito<Aggiunta> { aggiungi(dati, f).map(|x| match x { Aggiunta::App(id, mut a) => { completa(&mut a, downloads::indirizzi(f)); Aggiunta::App(id, a) } x => x }) }
+/// What a dropped or chosen file is, to show it before adding it.
+#[derive(Debug)]
+pub struct Trascinata { pub file: PathBuf, pub id: Option<String>, pub nome: String, pub descrizione: String, pub setup: bool, pub icona: Option<Vec<u8>> } // id: only for mods
+pub fn riconosci(dati: &Path, f: &Path) -> Esito<Trascinata> {
+    let nome = f.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let da_mod = |d: &Path| crate::definition::Definizione::leggi(d).map_err(|_| "Il file mod.toml di questa mod non è valido.".to_string())
+        .map(|m| Trascinata { file: f.into(), icona: std::fs::read(d.join(&m.icona)).ok(), id: Some(m.id), nome: m.nome, descrizione: m.descrizione, setup: false });
+    if f.is_dir() { return if f.join("mod.toml").is_file() { da_mod(f) } else { Err("In questa cartella non c’è una mod: manca mod.toml.".into()) } }
+    let tipo = f.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if !["exe", "msi", "zip"].contains(&tipo.as_str()) { return Err("Serve un file .exe, .msi o .zip, oppure la cartella di una mod.".into()) }
+    if tipo != "zip" { return Ok(Trascinata { setup: installatore(f), icona: if tipo == "exe" { icona(f) } else { None }, file: f.into(), id: None, nome, descrizione: String::new() }) }
+    let prova = dati.join("app").join(format!("{}.guardo", codice(&nome)));
+    let _ = std::fs::remove_dir_all(&prova);
+    let r = std::fs::create_dir_all(&prova).map_err(disco).and_then(|_| estrai(f, &prova)).and_then(|_| {
+        if let Some(d) = mod_in(&prova) { return da_mod(&d) }
+        let exe = programma_in(&prova, &codice(&nome)).ok_or("Qui dentro non c’è un programma.")?;
+        Ok(Trascinata { file: f.into(), id: None, icona: icona(&exe), nome: nome.clone(), descrizione: String::new(), setup: false })
+    });
+    let _ = std::fs::remove_dir_all(&prova);
+    r
+}
+/// The folder with mod.toml least buried in other folders.
+fn mod_in(d: &Path) -> Option<PathBuf> { file_in(d).into_iter().filter(|f| f.file_name().is_some_and(|n| n == "mod.toml")).min_by_key(|f| f.components().count()).and_then(|f| Some(f.parent()?.into())) }
+/// The program with the app's name, otherwise the first one least buried in folders.
+fn programma_in(d: &Path, id: &str) -> Option<PathBuf> {
+    let nome = |f: &Path| codice(&f.file_stem().unwrap_or_default().to_string_lossy());
+    let exe = file_in(d).into_iter().filter(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
+        .min_by_key(|f| { let n = nome(f); (!(n == id || id.starts_with(&n) || n.starts_with(id)), f.components().count(), n) })?;
+    // next to a command-line program there may be the one with a window
+    let gui = exe.with_file_name(format!("{}-gui.exe", exe.file_stem().unwrap_or_default().to_string_lossy()));
+    Some(if gui.is_file() { gui } else { exe })
+}
 fn aggiungi(dati: &Path, f: &Path) -> Esito<Aggiunta> {
+    if f.is_dir() { return crate::projects::metti_cartella(dati, f).map(Aggiunta::Mod) }
     let nome = f.file_stem().unwrap_or_default().to_string_lossy().to_string();
     let (id, app) = (codice(&nome), AppScelta { nome, ..Default::default() });
     if installatore(f) { return esegui_installatore(f) }
@@ -375,8 +429,8 @@ pub fn installa_strumenti(avanza: impl Fn(u64)) -> Esito<()> {
 fn stessa(pubblicata: &str, vera: &str) -> bool { vera.len() == 64 && pubblicata.split_whitespace().next().is_some_and(|x| x.eq_ignore_ascii_case(vera)) }
 /// An installed program, as in the "Installed apps" list of Windows.
 #[derive(Clone, PartialEq, Debug, Default)]
-struct Installato { chiave: String, nome: String, versione: String, icona: String, cartella: String, disinstalla: String }
-fn installati() -> Vec<Installato> { unsafe {
+pub struct Installato { pub chiave: String, pub nome: String, pub versione: String, pub icona: String, pub cartella: String, pub disinstalla: String, pub editore: String, pub sito: String }
+pub fn installati() -> Vec<Installato> { unsafe {
     let mut o = vec![];
     for (radice, vista) in [(HKEY_CURRENT_USER, KEY_WOW64_64KEY), (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY), (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY)] {
         let mut k = HKEY::default();
@@ -391,7 +445,7 @@ fn installati() -> Vec<Installato> { unsafe {
                 String::from_utf16_lossy(&b[..(l as usize / 2).saturating_sub(1)]).trim().to_string()
             };
             let v = |nome| intero(nome).trim_matches('"').to_string();
-            o.push(Installato { chiave: format!("{} {} {sotto}", radice.0 as usize, vista.0), nome: v(w!("DisplayName")), versione: v(w!("DisplayVersion")), icona: v(w!("DisplayIcon")), cartella: v(w!("InstallLocation")), disinstalla: intero(w!("UninstallString")) });
+            o.push(Installato { chiave: format!("{} {} {sotto}", radice.0 as usize, vista.0), nome: v(w!("DisplayName")), versione: v(w!("DisplayVersion")), icona: v(w!("DisplayIcon")), cartella: v(w!("InstallLocation")), disinstalla: intero(w!("UninstallString")), editore: v(w!("Publisher")), sito: v(w!("URLInfoAbout")) });
         }
         let _ = RegCloseKey(k);
     }
@@ -403,7 +457,7 @@ fn installato_da(id: &str, prima: &[Installato], dopo: &[Installato]) -> Option<
     let nuovi: Vec<_> = dopo.iter().filter(|x| !x.nome.is_empty() && !prima.contains(x)).collect();
     nuovi.iter().copied().find(suo).or(nuovi.first().copied()).or_else(|| dopo.iter().find(suo)).cloned()
 }
-fn exe_di(x: &Installato) -> Option<PathBuf> {
+pub fn exe_di(x: &Installato) -> Option<PathBuf> {
     let buono = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && p.is_file() && !codice(&p.file_stem().unwrap_or_default().to_string_lossy()).starts_with("unins");
     let icona = PathBuf::from(x.icona.rsplit_once(',').map_or(x.icona.as_str(), |i| i.0).trim_matches('"'));
     // .msi files keep just a copy of the icon there
@@ -415,6 +469,16 @@ fn exe_di(x: &Installato) -> Option<PathBuf> {
     };
     file_in(&cartella).into_iter().filter(|p| buono(p)).min_by_key(|p| { let n = codice(&p.file_stem().unwrap_or_default().to_string_lossy()); (!(id.starts_with(&n) || n.starts_with(&id)), p.components().count(), n) })
 }
+/// Runs it as administrator, after Windows has asked. True if it did its job.
+pub fn amministratore(f: &Path, argomenti: &str) -> bool { unsafe {
+    let (file, argomenti) = (HSTRING::from(f), HSTRING::from(argomenti));
+    let mut i = SHELLEXECUTEINFOW { cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC, lpVerb: w!("runas"), lpFile: PCWSTR(file.as_ptr()), lpParameters: PCWSTR(argomenti.as_ptr()), nShow: SW_SHOWNORMAL.0, ..Default::default() };
+    if ShellExecuteExW(&mut i).is_err() || i.hProcess.is_invalid() { return false }
+    let p = Owned::new(i.hProcess);
+    WaitForSingleObject(*p, INFINITE);
+    let mut esito = 1;
+    GetExitCodeProcess(*p, &mut esito).is_ok() && esito == 0
+} }
 fn avvia_e_aspetta(f: &Path, argomenti: &str) -> Esito<()> {
     unsafe {
         let (file, dove, argomenti) = (HSTRING::from(f), HSTRING::from(f.parent().unwrap_or(f)), HSTRING::from(argomenti));
@@ -456,21 +520,18 @@ pub fn copia(da: &Path, a: &Path) -> std::io::Result<()> {
     for f in file_in(da) { let x = a.join(f.strip_prefix(da).unwrap()); std::fs::create_dir_all(x.parent().unwrap())?; std::fs::copy(&f, x)?; }
     Ok(())
 }
+/// Up to 6 seconds: a mod that has just been turned off may still be closing.
+pub fn riprova<T>(f: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+    for _ in 0..24 { if let Ok(x) = f() { return Ok(x) } std::thread::sleep(std::time::Duration::from_millis(250)) }
+    f()
+}
 fn sistema(dati: &Path, prova: &Path, id: &str, app: AppScelta) -> Esito<Aggiunta> {
-    let file = file_in(prova);
-    if let Some(m) = file.iter().filter(|f| f.file_name().is_some_and(|n| n == "mod.toml")).min_by_key(|f| f.components().count()) {
-        let cartella = m.parent().unwrap();
+    if let Some(cartella) = &mod_in(prova) {
         let d = crate::definition::Definizione::leggi(cartella).map_err(|_| "Il file mod.toml di questa mod non è valido.")?;
-        copia(cartella, &dati.join("mod").join(&d.id)).map_err(disco)?;
+        riprova(|| copia(cartella, &dati.join("mod").join(&d.id))).map_err(disco)?;
         return Ok(Aggiunta::Mod(d.id));
     }
-    // the program with the app's name, otherwise the first one least buried in folders
-    let nome = |f: &Path| codice(&f.file_stem().unwrap_or_default().to_string_lossy());
-    let exe = file.iter().filter(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
-        .min_by_key(|f| { let n = nome(f); (!(n == id || id.starts_with(&n) || n.starts_with(id)), f.components().count(), n) }).ok_or("Qui dentro non c’è un programma.")?;
-    // next to a command-line program there may be the one with a window
-    let gui = exe.with_file_name(format!("{}-gui.exe", exe.file_stem().unwrap_or_default().to_string_lossy()));
-    let exe = if gui.is_file() { &gui } else { exe };
+    let exe = &programma_in(prova, id).ok_or("Qui dentro non c’è un programma.")?;
     let dove = dati.join("app").join(id);
     // if it's open nothing is touched: half old and half new files wouldn't work
     if !aperti(&prefisso(dati, id, &app)).is_empty() { return Err("L’app è aperta. Chiudila e riprova.".into()) }
@@ -616,6 +677,16 @@ mod prove {
         assert_eq!(s(&["Argus_0.10.0_arm64.exe", "Argus_0.10.0_x64-setup.exe", "Argus_0.10.0_x64.exe"]).as_deref(), Some("Argus_0.10.0_x64.exe"));
         assert_eq!(s(&["rustyfiles-osx-Portable.zip", "rustyfiles-win-arm64-Portable.zip", "rustyfiles-win-Portable.zip", "rustyfiles-win-Setup.exe"]).as_deref(), Some("rustyfiles-win-Portable.zip"));
         assert_eq!(s(&["x-linux-x86_64.zip", "x-setup.exe", "x.dmg"]), None);
+    }
+    /// The number in the program counts only if it's the latest version: a wrong one must not hide an update.
+    #[test]
+    fn aggiornata_da_sola() {
+        let exe = Path::new(r"C:\Windows\System32\whoami.exe");
+        let v = versione_file(exe);
+        assert!(numeri(&v).is_some_and(|n| n.len() > 1) && versione_file(Path::new(r"C:\non\esiste.exe")).is_empty());
+        let a = AppScelta { versione: "1.0".into(), exe: "finta.exe".into(), ..Default::default() };
+        assert_eq!(versione_vera(&a, exe, &format!("v{v}")), v);
+        for u in ["2.0", "99.0", "0.9", "", "nightly"] { assert_eq!(versione_vera(&a, exe, u), "1.0", "{u}") }
     }
     /// An installer that ends without changing anything isn't an update, and leaves no files around.
     #[test]
