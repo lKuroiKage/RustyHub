@@ -2,7 +2,7 @@
 
 **A dashboard for your Rust apps and mods.** Less clutter on your desktop, everything under control from one place.
 
-[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/rustyhub/)
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/rustyhub/) <a href="https://ko-fi.com/E0L22DLOD4"><img src="https://ko-fi.com/img/githubbutton_sm.svg" height="20" alt="Support me on Ko-fi"></a>
 
 ### [⬇ Download the installer](https://github.com/lKuroiKage/RustyHub/releases/latest/download/RustyHub-Setup.exe)
 
